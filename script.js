@@ -5784,7 +5784,7 @@ function setupKnowledgeBase() {
                             targetItem.read = true;
                             saveLibraryToIDB(freshLibrary);
                         }
-                        if (!targetItem.data || (typeof targetItem.data === 'object' && !targetItem.data.sections)) {
+                        if (!targetItem.data) {
                             // Data is missing or corrupt - show resubmission prompt
                             const authorInfo = targetItem.communityAuthor
                                 ? `\n\nOriginal author: ${targetItem.communityAuthor}`
@@ -5797,7 +5797,7 @@ function setupKnowledgeBase() {
                             return;
                         }
                         // Force-sync the library's chapterId into data so the tag renders correctly
-                        if (targetItem.data && targetItem.chapterId) {
+                        if (typeof targetItem.data === 'object' && targetItem.data && targetItem.chapterId) {
                             targetItem.data.chapterId = targetItem.chapterId;
                         }
                         clinicalImages = [];

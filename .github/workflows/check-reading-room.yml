@@ -1,0 +1,25 @@
+name: Check reading room
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - run: npm run build:mobile
+      - name: Check desktop, phone and offline reading
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser-check" playwright@1.57.0
+          "$RUNNER_TEMP/browser-check/node_modules/.bin/playwright" install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/preview/ophthalmology"
+          cp -R www/. "$RUNNER_TEMP/preview/ophthalmology/"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/preview" > /tmp/reading-room-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --silent --fail --retry 5 --retry-connrefused http://localhost:4173/ophthalmology/index.html > /dev/null
+          NODE_PATH="$RUNNER_TEMP/browser-check/node_modules" node tests/reading-room.cjs

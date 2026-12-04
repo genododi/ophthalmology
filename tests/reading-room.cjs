@@ -9,6 +9,7 @@ const edition = require('../daily/latest.json');
         for (const width of [1280, 390]) {
             const context = await browser.newContext({viewport:{width,height:900}});
             const page = await context.newPage();
+            page.on('pageerror', error => console.error('Browser error:', error.message));
             await page.goto('http://localhost:4173/ophthalmology/index.html');
             await page.locator('#desk-date').filter({hasText:/\d/}).waitFor();
             await page.locator('#desk-radar').click();
@@ -20,7 +21,9 @@ const edition = require('../daily/latest.json');
             await page.locator('#library-btn-empty').click();
             const open = page.locator('.btn-load[data-id="' + edition.id + '"]');
             await open.click();
-            await page.locator('#output-container').getByText(edition.title, {exact:true}).first().waitFor();
+            const heading = page.locator('#output-container .poster-title');
+            await heading.waitFor();
+            assert.equal(await heading.evaluate(el => el.firstChild.textContent.trim()), edition.title);
             await page.locator('#output-container .section-references a').first().waitFor();
             await page.evaluate(async () => { await navigator.serviceWorker.ready; });
             await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));

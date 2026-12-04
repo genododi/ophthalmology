@@ -1,7 +1,7 @@
 const scope = self.registration.scope;
 const prefix = 'ophthalmic-reader:' + scope + ':';
 const cacheName = prefix + '2026-12-04-v1';
-const shell = ['index.html','script.js','style.css','model-catalog.js','model-defaults.json',
+const shell = ['index.html','published-data.js','script.js','style.css','model-catalog.js','model-defaults.json',
     'ophthalmic-pulse.js','ophthalmic-pulse.css','community-submissions.js','firebase-storage.js',
     'mobile-iap.js','mobile-iap.css','mobile-billing-config.js','qa-generator.html','app.webmanifest',
     'icons/app-192.png','icons/app-512.png','daily/latest.json','feeds/ophthalmic-pulse.json'];

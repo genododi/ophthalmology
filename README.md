@@ -82,7 +82,9 @@ clinical judgement or published guidelines. Always verify AI-generated material 
 
 ### Install the reading room
 
-Open the deployed site once while online. In Safari on iPhone use **Share → Add to Home Screen**. In a desktop browser that supports web apps, use the install action in the address bar or browser menu. Open a Radar edition in **Browse library**. The app keeps saved editions and their citations available offline. Opening a publisher site or fetching new research requires a connection.
+For a portable desktop copy, run `npm run build:portable` and copy the resulting `_site/Ophthalmic-Reading-Room` folder. Open `index.html` directly in your browser. The bundled catalogue and publications are available on the first offline launch.
+
+To install the hosted web app, open the deployed site once while online. In Safari on iPhone use **Share → Add to Home Screen**. In a desktop browser that supports web apps, use the install action in the address bar or browser menu. Open a Radar edition in **Browse library**. The app keeps saved editions and their citations available offline. Opening a publisher site or fetching new research requires a connection.
 
 The mobile build includes the daily editions, Q&A, the public feed and the library. Run `npm run cap:sync` to update native projects from the current source. Android builds use the Java and Android SDK configured on the build machine.
 

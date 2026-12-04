@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "build:portable": "node scripts/build-portable.mjs",
     "build:mobile": "node scripts/build-mobile.js",
     "cap:sync": "npm run build:mobile && npx cap sync",
     "android:debug": "npm run build:mobile && npx cap sync android && cd android && ./gradlew assembleDebug",

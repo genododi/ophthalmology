@@ -2024,7 +2024,7 @@ function isGitHubPages() {
 }
 
 async function safeFetch(url, options = {}) {
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         const path = String(url || '').replace(/^\//, '');
         if (path.startsWith('api/library/list')) {
             const items = await fetchLibraryFromStatic();
@@ -2148,6 +2148,7 @@ async function uploadItemsToServerLibrary(items) {
 
 // Fetch library from static JSON file (for GitHub Pages)
 async function fetchLibraryFromStatic() {
+    if (window.OphthalmicPortable) return structuredClone(window.OphthalmicPortable.library);
     try {
         // Try fetching the pre-generated library index
         const response = await fetch('library-index.json');
@@ -2165,9 +2166,7 @@ async function fetchLibraryFromStatic() {
 }
 
 async function refreshPublishedRadar() {
-    const response = await fetch('daily/latest.json', { cache: 'no-cache' });
-    if (!response.ok) return;
-    const edition = await response.json();
+    const edition = await OphthalmicPublications.load('daily/latest.json');
     if (!/^daily_\d{8}$/.test(edition?.id) || !edition.data?.sections?.length) return;
     const library = getLibraryCache();
     const saved = library.find(item => String(item.id) === edition.id);
@@ -2997,7 +2996,7 @@ let _serverSyncTimer = null;
 let _serverSyncRetryCount = 0;
 
 function serverSyncIsAvailable() {
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         console.log("Native mobile app detected - server sync disabled; library is kept in local IndexedDB.");
         return false;
     }
@@ -3210,7 +3209,7 @@ function setupKnowledgeBase() {
 
     async function loadServerLibraryManager({ announce = false } = {}) {
         if (!serverItemsContainer) return;
-        if (isCapacitorNativeApp()) {
+        if (window.OphthalmicPortable || isCapacitorNativeApp()) {
             setServerManagerStatus('Server management is available in the hosted or local web app.', 'error');
             serverItems = [];
             renderServerLibraryManager();
@@ -6862,7 +6861,7 @@ function setupFTPServer() {
 
     if (!ftpBtn || !ftpModal) return;
 
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         ftpBtn.style.display = 'none';
         return;
     }

@@ -57,7 +57,7 @@ const OphthalmicModels = (() => {
         const cacheKey = provider + ':' + key;
         const cached = recent.get(cacheKey);
         if (cached && cached.expires > Date.now()) return cached.models;
-        if (!published) published = json('model-defaults.json').catch(() => ({}));
+        if (!published) published = globalThis.OphthalmicPortable?.defaults || json('model-defaults.json').catch(() => ({}));
         const release = (await published)[provider];
         let available = [];
         try { available = await discover(provider, key); } catch { /* use installed release */ }

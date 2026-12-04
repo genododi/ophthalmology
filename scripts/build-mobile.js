@@ -6,7 +6,7 @@ const outDir = path.join(rootDir, 'www');
 
 const files = [
   'index.html', 'qa-generator.html', 'moderation.html',
-  'model-catalog.js', 'model-defaults.json', 'ophthalmic-pulse.js', 'ophthalmic-pulse.css',
+  'published-data.js', 'model-catalog.js', 'model-defaults.json', 'ophthalmic-pulse.js', 'ophthalmic-pulse.css',
   'app.webmanifest', 'offline-worker.js',
   'style.css',
   'script.js',

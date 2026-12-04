@@ -374,15 +374,8 @@
         startTicker();
     }
 
-    async function fetchJson(url) {
-        const joiner = url.includes('?') ? '&' : '?';
-        const response = await fetch(`${url}${joiner}v=${Date.now()}`, { cache: 'no-store', headers: { Accept: 'application/json' } });
-        if (!response.ok) throw new Error(`${url} returned ${response.status}`);
-        return response.json();
-    }
-
     async function refreshData() {
-        const results = await Promise.allSettled([fetchJson(PULSE_FEED_URL), fetchJson(DAILY_INFOGRAPHIC_URL)]);
+        const results = await Promise.allSettled([OphthalmicPublications.load(PULSE_FEED_URL), OphthalmicPublications.load(DAILY_INFOGRAPHIC_URL)]);
         if (results[0].status === 'fulfilled') state.feed = results[0].value;
         if (results[1].status === 'fulfilled') state.daily = results[1].value;
         renderAllPanels();

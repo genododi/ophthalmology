@@ -97,6 +97,14 @@ jobs:
           test -f _site/index.html
           touch _site/.nojekyll
 
+      - name: Publish the downloadable standalone edition
+        run: |
+          npm run build:portable
+          cd _site
+          zip -qr Ophthalmic-Reading-Room.zip Ophthalmic-Reading-Room
+          unzip -tq Ophthalmic-Reading-Room.zip
+          rm -r Ophthalmic-Reading-Room
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

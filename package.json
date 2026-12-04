@@ -6,10 +6,11 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "build:portable": "node scripts/build-portable.mjs",
     "build:mobile": "node scripts/build-mobile.js",
     "cap:sync": "npm run build:mobile && npx cap sync",
-    "android:debug": "npm run build:mobile && npx cap sync android && cd android && JAVA_HOME=/Users/mahmoudsami/.local/jdks/temurin-21/Contents/Home ANDROID_HOME=/Users/mahmoudsami/Library/Android/sdk ANDROID_SDK_ROOT=/Users/mahmoudsami/Library/Android/sdk ./gradlew assembleDebug",
-    "android:bundle": "npm run build:mobile && npx cap sync android && cd android && JAVA_HOME=/Users/mahmoudsami/.local/jdks/temurin-21/Contents/Home ANDROID_HOME=/Users/mahmoudsami/Library/Android/sdk ANDROID_SDK_ROOT=/Users/mahmoudsami/Library/Android/sdk ./gradlew bundleRelease",
+    "android:debug": "npm run build:mobile && npx cap sync android && cd android && ./gradlew assembleDebug",
+    "android:bundle": "npm run build:mobile && npx cap sync android && cd android && ./gradlew bundleRelease",
     "ios": "npm run cap:sync && npx cap open ios",
     "android": "npm run cap:sync && npx cap open android",
     "check": "node --check script.js && node --check server.js && node --check community-submissions.js && node --check firebase-storage.js",

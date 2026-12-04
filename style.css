@@ -6732,3 +6732,23 @@ textarea:focus {
     overflow-y: auto;
     border: 1px solid rgba(79, 70, 229, 0.18);
 }
+
+/* The reading desk sits inside the existing poster workspace. */
+#output-container.empty-state:has(.reading-desk) { display: block; text-align: left; padding: clamp(22px, 5vw, 76px); background: #fbfaf6; color: #162f32; }
+.reading-desk { max-width: 750px; margin: clamp(12px, 4vh, 52px) auto; }
+.reading-desk h2 { font: 500 clamp(2.1rem, 4.6vw, 4.3rem)/1.05 Georgia, serif; letter-spacing: -.045em; color: #193837; }
+.reading-desk .desk-byline { max-width: 48ch; margin: 16px 0 24px; line-height: 1.55; color: #475d5b; }
+.desk-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.reading-desk button { cursor: pointer; color: #174d49; border: 1px solid #98ada6; border-radius: 6px; padding: .75rem 1rem; font: 600 .92rem/1.15 var(--font-body); background: transparent; }
+.desk-actions button:first-child { color: white; background: #235752; border-color: #235752; }
+.reading-desk button:hover { box-shadow: 0 0 0 2px #799a90; }
+.reading-desk button:focus-visible, .journal-club a:focus-visible { outline: 3px solid #aa5a2d; outline-offset: 3px; }
+.desk-edition { border-block: 1px solid #b7c6bf; margin-top: clamp(24px,5vh,56px); padding: 20px 0; }
+.desk-edition > div { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.desk-edition h3, .desk-edition time { font: 600 .9rem/1.4 var(--font-body); color: #385d55; }
+.desk-edition time { font-weight: 400; }
+.reading-desk .desk-edition p { font: 500 clamp(1.25rem,2.4vw,1.9rem)/1.23 Georgia,serif; color: #203934; margin: 1em 0; max-width: 42ch; }
+.desk-edition button { border: 0; padding: .5em 0; }
+.journal-club { margin-top: 1.5rem; }
+.journal-club li { padding: .8rem 0; border-top: 1px solid #c5d1ce; list-style: none; }
+.journal-club li div { font-size: .9em; margin-top: .35em; }

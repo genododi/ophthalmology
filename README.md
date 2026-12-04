@@ -79,3 +79,15 @@ Project layout: `index.html` + `script.js` + `style.css` (the app), `server.js` 
 
 Generated content is an educational aid for ophthalmology trainees and is not a substitute for
 clinical judgement or published guidelines. Always verify AI-generated material before clinical use.
+
+### Install the reading room
+
+For a portable desktop copy, run `npm run build:portable` and copy the resulting `_site/Ophthalmic-Reading-Room` folder. Open `index.html` directly in your browser. The bundled catalogue and publications are available on the first offline launch.
+
+To install the hosted web app, open the deployed site once while online. In Safari on iPhone use **Share → Add to Home Screen**. In a desktop browser that supports web apps, use the install action in the address bar or browser menu. Open a Radar edition in **Browse library**. The app keeps saved editions and their citations available offline. Opening a publisher site or fetching new research requires a connection.
+
+The mobile build includes the daily editions, Q&A, the public feed and the library. Run `npm run cap:sync` to update native projects from the current source. Android builds use the Java and Android SDK configured on the build machine.
+
+### Automatic model selection
+
+Infographics, Studio tools and Q&A discover compatible models using the selected provider and account. The local engine uses compact ONNX instruction checkpoints supported by the browser pipeline. The daily Pages job can verify Gemini and OpenAI release defaults using optional repository secrets `GEMINI_API_KEY` and `OPENAI_API_KEY`. A successful release probe must return structured content and preserve the supplied source. If release credentials are absent, users can still discover available models with their own key.

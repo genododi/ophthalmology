@@ -41,6 +41,13 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: node scripts/generate-daily-infographic.mjs
 
+      - name: Verify new default models
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: node scripts/refresh-model-defaults.mjs
+
       - name: Generate library index
         run: python3 sync_to_github.py --index
 
@@ -71,6 +78,9 @@ jobs:
       - name: Run server tests
         run: node --test tests/*.test.js
 
+      - name: Build current standalone bundle
+        run: node scripts/build-mobile.js
+
       - name: Stage public site (never publish keys, servers or scripts)
         run: |
           rm -rf _site && mkdir -p _site
@@ -86,6 +96,14 @@ jobs:
           test ! -e _site/server.key
           test -f _site/index.html
           touch _site/.nojekyll
+
+      - name: Publish the downloadable standalone edition
+        run: |
+          npm run build:portable
+          cd _site
+          zip -qr Ophthalmic-Reading-Room.zip Ophthalmic-Reading-Room
+          unzip -tq Ophthalmic-Reading-Room.zip
+          rm -r Ophthalmic-Reading-Room
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -107,7 +125,7 @@ jobs:
           # The Pages artifact already contains the freshly generated index.
           # Do not commit it: legacy items without stored dates can reorder
           # between runners and create a very large no-content-change diff.
-          git add feeds/ophthalmic-pulse.json daily/ library/daily_*
+          git add model-defaults.json feeds/ophthalmic-pulse.json daily/ library/daily_*
           if git diff --cached --quiet; then
             echo "Daily content is already current."
           else

@@ -5,7 +5,9 @@ const rootDir = path.resolve(__dirname, '..');
 const outDir = path.join(rootDir, 'www');
 
 const files = [
-  'index.html',
+  'index.html', 'qa-generator.html', 'moderation.html',
+  'published-data.js', 'model-catalog.js', 'model-defaults.json', 'ophthalmic-pulse.js', 'ophthalmic-pulse.css',
+  'app.webmanifest', 'offline-worker.js',
   'style.css',
   'script.js',
   'firebase-storage.js',
@@ -18,7 +20,7 @@ const files = [
   'mobile-iap.css'
 ];
 
-const dirs = ['library'];
+const dirs = ['library', 'daily', 'feeds', 'icons'];
 
 function resetDir(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -28,7 +30,6 @@ function resetDir(dir) {
 function copyFile(relativePath) {
   const src = path.join(rootDir, relativePath);
   const dest = path.join(outDir, relativePath);
-  if (!fs.existsSync(src)) return;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(src, dest);
 }
@@ -36,7 +37,6 @@ function copyFile(relativePath) {
 function copyDir(relativePath) {
   const src = path.join(rootDir, relativePath);
   const dest = path.join(outDir, relativePath);
-  if (!fs.existsSync(src)) return;
   fs.cpSync(src, dest, { recursive: true });
 }
 

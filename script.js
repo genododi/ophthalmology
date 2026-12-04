@@ -33,12 +33,12 @@ const BEST_WEB_LLM = Object.freeze({
 // deterministic evidence-first builder owns the infographic structure so a
 // complete result is still produced on devices that cannot run local ML.
 const HF_TRANSFORMERS_JS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.0.1';
-const HF_BROWSER_MODEL = Object.freeze({
+let HF_BROWSER_MODEL = {
     id: 'onnx-community/SmolLM2-135M-Instruct-ONNX',
     name: 'SmolLM2-135M-Instruct',
     webgpuDtype: 'q4f16',
     wasmDtype: 'q4'
-});
+};
 const HF_AUTO_MODEL_WAIT_MS = 9000;
 let hfBrowserGenerator = null;
 let hfBrowserModelPromise = null;
@@ -480,11 +480,21 @@ async function loadHFAutoModel() {
             icon: 'download',
             spinning: false
         });
-        hfBrowserGenerator = await pipeline('text-generation', HF_BROWSER_MODEL.id, {
-            device: useWebGPU ? 'webgpu' : 'wasm',
-            dtype: useWebGPU ? HF_BROWSER_MODEL.webgpuDtype : HF_BROWSER_MODEL.wasmDtype,
-            progress_callback: handleHFAutoModelProgress
-        });
+        const models = await OphthalmicModels.candidates('local');
+        let lastError;
+        for (const id of models) {
+            try {
+                hfBrowserGenerator = await pipeline('text-generation', id, {
+                    device: useWebGPU ? 'webgpu' : 'wasm',
+                    dtype: useWebGPU ? HF_BROWSER_MODEL.webgpuDtype : HF_BROWSER_MODEL.wasmDtype,
+                    progress_callback: handleHFAutoModelProgress
+                });
+                HF_BROWSER_MODEL = { ...HF_BROWSER_MODEL, id, name: id.split('/').pop().replace(/-ONNX$/i, '') };
+                OphthalmicModels.success('local', id);
+                break;
+            } catch (error) { lastError = error; }
+        }
+        if (!hfBrowserGenerator) throw lastError;
         setHFAutoModelStatus({
             state: 'ready',
             message: `${HF_BROWSER_MODEL.name} is cached and ready on ${hfBrowserModelDevice}.`,
@@ -530,8 +540,16 @@ function initHuggingFaceAutoModel() {
 }
 
 function initGenerationSourceSelector() {
+    const preferred = localStorage.getItem('ophthalmic-generation-source');
+    const choice = ['gemini','openai','web-llm'].includes(preferred) ? preferred
+        : (getGeminiApiKeyRotation().length ? 'gemini' : 'web-llm');
+    const selected = document.querySelector(`input[name="generation-source"][value="${choice}"]`);
+    if (selected) selected.checked = true;
     document.querySelectorAll('input[name="generation-source"]').forEach(input => {
-        input.addEventListener('change', updateGenerationSourceUI);
+        input.addEventListener('change', () => {
+            localStorage.setItem('ophthalmic-generation-source', input.value);
+            updateGenerationSourceUI();
+        });
     });
     updateGenerationSourceUI();
 }
@@ -1923,7 +1941,7 @@ async function saveLibraryToIDB(library) {
         syncLibraryToServer();
     } catch (err) {
         console.error('Failed to save library to IndexedDB:', err);
-        try { saveLibraryToIDB(library); } catch(e2) {}
+        try { localStorage.setItem(LIBRARY_KEY, JSON.stringify(library)); } catch { /* retain in memory */ }
     }
 }
 
@@ -2006,7 +2024,7 @@ function isGitHubPages() {
 }
 
 async function safeFetch(url, options = {}) {
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         const path = String(url || '').replace(/^\//, '');
         if (path.startsWith('api/library/list')) {
             const items = await fetchLibraryFromStatic();
@@ -2130,6 +2148,7 @@ async function uploadItemsToServerLibrary(items) {
 
 // Fetch library from static JSON file (for GitHub Pages)
 async function fetchLibraryFromStatic() {
+    if (window.OphthalmicPortable) return structuredClone(window.OphthalmicPortable.library);
     try {
         // Try fetching the pre-generated library index
         const response = await fetch('library-index.json');
@@ -2144,6 +2163,20 @@ async function fetchLibraryFromStatic() {
         console.log('Could not fetch static library index:', err.message);
         return [];
     }
+}
+
+async function refreshPublishedRadar() {
+    const edition = await OphthalmicPublications.load('daily/latest.json');
+    if (!/^daily_\d{8}$/.test(edition?.id) || !edition.data?.sections?.length) return;
+    const library = getLibraryCache();
+    const saved = library.find(item => String(item.id) === edition.id);
+    if (saved && (saved.date >= edition.date && saved.data?.sections?.length)) return;
+    const removed = JSON.parse(localStorage.getItem('ophthalmic_user_deleted_items') || '[]');
+    if (removed.includes(edition.id)) return;
+    if (saved) Object.assign(saved, edition);
+    else library.unshift(edition);
+    await saveLibraryToIDB(library);
+    window.dispatchEvent(new Event('radar:updated'));
 }
 
 function getChapters() {
@@ -2963,7 +2996,7 @@ let _serverSyncTimer = null;
 let _serverSyncRetryCount = 0;
 
 function serverSyncIsAvailable() {
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         console.log("Native mobile app detected - server sync disabled; library is kept in local IndexedDB.");
         return false;
     }
@@ -3034,6 +3067,15 @@ function setupKnowledgeBase() {
     const saveBtn = document.getElementById('save-btn');
     const libraryBtn = document.getElementById('library-btn');
     const libraryBtnEmpty = document.getElementById('library-btn-empty');
+    window.addEventListener('radar:updated', () => {
+        if (modal.classList.contains('active')) renderLibraryList();
+    });
+    document.getElementById('desk-create')?.addEventListener('click', () => {
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar.classList.contains('collapsed')) document.getElementById('sidebar-toggle')?.click();
+        topicInput.focus();
+        topicInput.scrollIntoView({ block: 'center' });
+    });
     const modal = document.getElementById('library-modal');
     const closeBtn = document.getElementById('close-modal-btn');
     const listContainer = document.getElementById('saved-items-list');
@@ -3167,7 +3209,7 @@ function setupKnowledgeBase() {
 
     async function loadServerLibraryManager({ announce = false } = {}) {
         if (!serverItemsContainer) return;
-        if (isCapacitorNativeApp()) {
+        if (window.OphthalmicPortable || isCapacitorNativeApp()) {
             setServerManagerStatus('Server management is available in the hosted or local web app.', 'error');
             serverItems = [];
             renderServerLibraryManager();
@@ -4969,9 +5011,9 @@ function setupKnowledgeBase() {
         // View infographic buttons
         cfBody.querySelectorAll('.cf-view-btn').forEach(btn => {
             btn.addEventListener('click', () => {
-                const itemId = parseInt(btn.dataset.itemId);
+                const itemId = btn.dataset.itemId;
                 const lib = getLibraryCache();
-                const found = lib.find(i => i.id === itemId);
+                const found = lib.find(i => String(i.id) === itemId);
                 if (found && found.data) {
                     if (found.chapterId) found.data.chapterId = found.chapterId;
                     renderInfographic(found.data);
@@ -5618,7 +5660,7 @@ function setupKnowledgeBase() {
                 const hashtagTitle = isNewlyImported ? 'Newly synced' : (isChapterUpdated ? 'Chapter updated' : '');
 
                 const lastOpenedId = localStorage.getItem('opth_last_opened_infograph_id');
-                const isLastOpened = lastOpenedId && item.id === parseInt(lastOpenedId);
+                const isLastOpened = lastOpenedId && String(item.id) === lastOpenedId;
 
                 const el = document.createElement('div');
                 el.className = `saved-item ${isSelected ? 'selected' : ''} ${isNew ? 'newly-imported' : ''} ${isLastOpened ? 'last-opened-highlight' : ''}`;
@@ -5659,11 +5701,13 @@ function setupKnowledgeBase() {
             // Checkbox handlers
             listContainer.querySelectorAll('.item-checkbox').forEach(cb => {
                 cb.addEventListener('change', (e) => {
-                    const id = parseInt(e.target.dataset.id);
+                    const id = e.currentTarget.dataset.id;
+                    const item = library.find(i => String(i.id) === id);
+                    if (!item) return;
                     if (e.target.checked) {
-                        selectedItems.add(id);
+                        selectedItems.add(item.id);
                     } else {
-                        selectedItems.delete(id);
+                        selectedItems.delete(item.id);
                     }
                     renderLibraryList(); // Re-render to update selected styling if needed, or just update class
                     updateExportButtonVisibility();
@@ -5674,8 +5718,8 @@ function setupKnowledgeBase() {
             listContainer.querySelectorAll('.btn-bookmark').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const button = e.target.closest('.btn-bookmark');
-                    const id = parseInt(button.dataset.id);
-                    const targetItem = library.find(i => i.id === id);
+                    const id = button.dataset.id;
+                    const targetItem = library.find(i => String(i.id) === id);
                     if (targetItem) {
                         targetItem.bookmarked = !targetItem.bookmarked;
                         saveLibraryToIDB(library);
@@ -5688,8 +5732,8 @@ function setupKnowledgeBase() {
             listContainer.querySelectorAll('.btn-read-toggle').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const button = e.target.closest('.btn-read-toggle');
-                    const id = parseInt(button.dataset.id);
-                    const targetItem = library.find(i => i.id === id);
+                    const id = button.dataset.id;
+                    const targetItem = library.find(i => String(i.id) === id);
                     if (targetItem) {
                         targetItem.read = !targetItem.read;
                         saveLibraryToIDB(library);
@@ -5702,8 +5746,8 @@ function setupKnowledgeBase() {
             listContainer.querySelectorAll('.btn-rename').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const button = e.target.closest('.btn-rename');
-                    const id = parseInt(button.dataset.id);
-                    const targetItem = library.find(i => i.id === id);
+                    const id = button.dataset.id;
+                    const targetItem = library.find(i => String(i.id) === id);
 
                     if (targetItem) {
                         // No password required - any user can rename in their own library
@@ -5727,10 +5771,10 @@ function setupKnowledgeBase() {
             // Load handlers
             listContainer.querySelectorAll('.btn-load').forEach(btn => {
                 btn.addEventListener('click', (e) => {
-                    const id = parseInt(e.target.dataset.id);
+                    const id = e.currentTarget.dataset.id;
                     // Always read fresh from localStorage to get latest chapterId
                     const freshLibrary = getLibraryCache();
-                    const targetItem = freshLibrary.find(i => i.id === id);
+                    const targetItem = freshLibrary.find(i => String(i.id) === id);
                     if (targetItem) {
                         // Highlight as last opened
                         localStorage.setItem('opth_last_opened_infograph_id', id);
@@ -5740,7 +5784,7 @@ function setupKnowledgeBase() {
                             targetItem.read = true;
                             saveLibraryToIDB(freshLibrary);
                         }
-                        if (!targetItem.data || (typeof targetItem.data === 'object' && !targetItem.data.sections)) {
+                        if (!targetItem.data) {
                             // Data is missing or corrupt - show resubmission prompt
                             const authorInfo = targetItem.communityAuthor
                                 ? `\n\nOriginal author: ${targetItem.communityAuthor}`
@@ -5750,9 +5794,10 @@ function setupKnowledgeBase() {
                                 `The infographic data is missing or corrupted and cannot be displayed.${authorInfo}\n\n` +
                                 `Please contact the original uploader and ask them to resubmit this infographic to the Community Hub.`
                             );
+                            return;
                         }
                         // Force-sync the library's chapterId into data so the tag renders correctly
-                        if (targetItem.data && targetItem.chapterId) {
+                        if (typeof targetItem.data === 'object' && targetItem.data && targetItem.chapterId) {
                             targetItem.data.chapterId = targetItem.chapterId;
                         }
                         clinicalImages = [];
@@ -5775,8 +5820,7 @@ function setupKnowledgeBase() {
             listContainer.querySelectorAll('.btn-delete').forEach(btn => {
                 btn.addEventListener('click', async (e) => {
                     const button = e.target.closest('.btn-delete');
-                    const id = parseInt(button.dataset.id);
-                    const itemToDelete = library.find(i => i.id === id);
+                    const id = button.dataset.id;
 
                     // Delete handlers
                     // Allow any user to delete from their own library (Local Only)
@@ -5784,7 +5828,7 @@ function setupKnowledgeBase() {
                     const confirmMsg = 'Remove this item from your library?';
 
                     if (confirm(confirmMsg)) {
-                        const newLibrary = library.filter(i => i.id !== id);
+                        const newLibrary = library.filter(i => String(i.id) !== id);
 
                         // Reassign sequential IDs after deletion (no gaps)
                         reassignSequentialIds(newLibrary);
@@ -6240,9 +6284,9 @@ function setupKnowledgeBase() {
             // Attach click handlers for "View Infographic" buttons
             body.querySelectorAll('.view-redflag-infographic').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    const itemId = parseInt(btn.dataset.itemId);
+                    const itemId = btn.dataset.itemId;
                     const lib = getLibraryCache();
-                    const found = lib.find(i => i.id === itemId);
+                    const found = lib.find(i => String(i.id) === itemId);
                     if (found && found.data) {
                         // Sync library chapterId into data for correct tag rendering
                         if (found.chapterId) found.data.chapterId = found.chapterId;
@@ -6817,7 +6861,7 @@ function setupFTPServer() {
 
     if (!ftpBtn || !ftpModal) return;
 
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         ftpBtn.style.display = 'none';
         return;
     }
@@ -6927,9 +6971,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     restoreTodayInfographicBadge();
     await initGeminiApiKeys();
     initGenerationSourceSelector();
-    initHuggingFaceAutoModel();
+    if (getSelectedGenerationSource() === 'web-llm') initHuggingFaceAutoModel();
     initTopicDefault();
     await initLibraryCache();
+    refreshPublishedRadar().catch(error => console.info('Using the saved Radar edition.', error.message));
     // Permanently repair older saved records once, so their next render,
     // presentation, and export all use reliable symbols and clean text.
     const initialLibrary = getLibraryCache();
@@ -8540,10 +8585,6 @@ function buildPreservationBlock() {
 HOWEVER: You MAY supplement the user's text with additional medical/ophthalmology knowledge to enrich the infographic. Add relevant clinical pearls, differential diagnoses, investigation workups, management protocols, red flags, and mnemonics that are clinically accurate and pertinent to the topic, even if not explicitly stated in the input. The user's original text must still be preserved in full.`;
 }
 
-// Quotas and service capacity are model-specific. Move quickly through the
-// full-size Flash models, then use Flash-Lite as a final capacity fallback.
-const GEMINI_FLASH_MODELS = Object.freeze(['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite']);
-const GEMINI_FLASH_MODEL = GEMINI_FLASH_MODELS[0];
 const GEMINI_MAX_OUTPUT_TOKENS = 65535;
 const INFOGRAPHIC_RESPONSE_JSON_SCHEMA = Object.freeze({
     type: 'object',
@@ -8652,9 +8693,6 @@ const GEMINI_SAFE_REQUESTS_PER_WINDOW = 18;
 const GEMINI_MAX_AUTOMATIC_RATE_LIMIT_WAIT_MS = 65 * 1000;
 let geminiRequestQueue = Promise.resolve();
 
-function getSelectedGeminiModel() {
-    return GEMINI_FLASH_MODEL;
-}
 
 function createInfographicResponseFormatError(cause, finishReason = '') {
     const truncated = String(finishReason).toUpperCase() === 'MAX_TOKENS';
@@ -9055,7 +9093,7 @@ async function generateInfographicDataWithKeyRotation(topic) {
 }
 
 async function generateInfographicData(apiKey, topic, requestOptions = {}) {
-    const modelsToTry = [...GEMINI_FLASH_MODELS];
+    const modelsToTry = await OphthalmicModels.candidates('gemini', apiKey);
 
     let lastError = null;
     const topicMode = isTopicMode(topic);
@@ -9172,6 +9210,7 @@ User Topic/Text: "${topic}"`;
             normalizeInfographicTables(parsed, { rejectIndexOnly: true });
             parsed.generationPrompt = topic;
             await ensureSectionCitations(parsed, topic);
+            OphthalmicModels.success('gemini', modelName);
             return parsed;
 
         } catch (error) {
@@ -9197,7 +9236,7 @@ User Topic/Text: "${topic}"`;
 }
 
 async function generateInfographicDataOpenAI(apiKey, topic) {
-    const modelsToTry = ["gpt-4.1", "gpt-4o", "gpt-4.1-mini", "gpt-4o-mini"];
+    const modelsToTry = await OphthalmicModels.candidates('openai', apiKey);
     let lastError = null;
     const topicMode = isTopicMode(topic);
 
@@ -9268,8 +9307,7 @@ ${topicMode ? 'Include epidemiological data as charts. Include at least one mnem
                         { role: 'system', content: systemPrompt },
                         { role: 'user', content: `Create an ophthalmic infographic for the following topic/text:\n\n${topic}` }
                     ],
-                    temperature: 0.7,
-                    max_tokens: 16000,
+                    max_completion_tokens: 16000,
                     response_format: { type: 'json_object' }
                 })
             });
@@ -9294,6 +9332,7 @@ ${topicMode ? 'Include epidemiological data as charts. Include at least one mnem
             normalizeInfographicTables(parsed, { rejectIndexOnly: true });
             parsed.generationPrompt = topic;
             await ensureSectionCitations(parsed, topic);
+            OphthalmicModels.success('openai', modelName);
             return parsed;
 
         } catch (error) {
@@ -10918,7 +10957,7 @@ async function callGeminiForStudioTool(prompt, fallbackFn = null) {
     }
 
     try {
-        const modelsToTry = [...GEMINI_FLASH_MODELS];
+        const modelsToTry = await OphthalmicModels.candidates('gemini', apiKey);
 
         let lastError = null;
 
@@ -10948,6 +10987,7 @@ async function callGeminiForStudioTool(prompt, fallbackFn = null) {
                 const data = await resp.json();
                 const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text).filter(Boolean).join('') || '';
                 if (!text) throw new Error('Empty response');
+                OphthalmicModels.success('gemini', modelName);
                 return text;
             } catch (err) {
                 console.log(`Model ${modelName} failed:`, err.message);
@@ -20271,22 +20311,7 @@ async function findMatchingNotes(infographicTitle, sections) {
 
             const prompt = `Given an ophthalmology infographic titled "${infographicTitle}", rank these notes by relevance (most relevant first). Return ONLY a JSON array of note indices (1-based), e.g. [3,1,5,2,4]. Notes:\n${notesSummary}`;
 
-            const modelName = GEMINI_FLASH_MODEL;
-            const resp = await fetchGeminiWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-                body: JSON.stringify({
-                    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-                    generationConfig: { maxOutputTokens: 1024 }
-                })
-            });
-            let responseText = '';
-            if (!resp.ok) {
-                throw await createGeminiHttpError(resp);
-            } else {
-                const data = await resp.json();
-                responseText = (data?.candidates?.[0]?.content?.parts?.map(p => p.text).filter(Boolean).join('') || '').trim();
-            }
+            const responseText = await callGeminiForStudioTool(prompt) || '';
             const match = responseText.match(/\[[\d,\s]+\]/);
             if (match) {
                 const ranking = JSON.parse(match[0]);

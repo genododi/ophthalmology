@@ -20,12 +20,7 @@ const hfAutoStatusIcon = document.getElementById('hf-auto-status-icon');
 const hfAutoProgress = document.getElementById('hf-auto-progress');
 const hfAutoProgressBar = document.getElementById('hf-auto-progress-bar');
 
-const BEST_WEB_LLM = Object.freeze({
-    name: 'HF Med Auto',
-    provider: 'Hugging Face Transformers.js',
-    url: 'https://huggingface.co/onnx-community/SmolLM2-135M-Instruct-ONNX',
-    verifiedLabel: 'keyless on-device inference with an evidence-first clinical fallback'
-});
+const MEDGEMMA_REPO = 'litert-community/medgemma-2-e4b-it-litert-lm';
 
 // Keyless Hugging Face configuration. Transformers.js downloads public ONNX
 // files directly from the Hub and performs inference inside the browser. The
@@ -403,6 +398,7 @@ function getSelectedGenerationSource() {
 function setGenerationGroupState(group, disabled) {
     if (!group) return;
     group.classList.toggle('is-disabled', disabled);
+    group.hidden = disabled;
     group.querySelectorAll('input, button, select, textarea').forEach(el => {
         el.disabled = disabled;
     });
@@ -417,8 +413,7 @@ function updateGenerationSourceUI() {
 
     if (!generationSourceHint) return;
     if (source === 'web-llm') {
-        generationSourceHint.textContent = `${BEST_WEB_LLM.name}: ${BEST_WEB_LLM.verifiedLabel}. No account, key or token is required.`;
-        scheduleHFAutoModelPreload();
+        generationSourceHint.textContent = 'MedGemma 2 E4B runs locally with WebGPU. Compact mode is available without credentials.';
     } else if (source === 'gemini') {
         generationSourceHint.textContent = 'Use a browser-side Gemini API key for direct in-app generation.';
     } else {
@@ -431,7 +426,7 @@ function setHFAutoModelStatus({ state = 'starting', message = '', progress = nul
         hfAutoBadge.dataset.state = state;
         hfAutoBadge.textContent = state === 'ready' ? 'Ready'
             : state === 'fallback' ? 'Auto fallback'
-                : state === 'error' ? 'Limited' : 'No key';
+                : state === 'error' ? 'Limited' : 'Loading';
     }
     if (hfAutoStatus && message) hfAutoStatus.textContent = message;
     if (hfAutoStatusIcon) {
@@ -516,27 +511,17 @@ async function loadHFAutoModel() {
     return hfBrowserModelPromise;
 }
 
-let hfAutoPreloadScheduled = false;
-function scheduleHFAutoModelPreload() {
-    if (hfAutoPreloadScheduled || hfBrowserGenerator || hfBrowserModelPromise) return;
-    hfAutoPreloadScheduled = true;
-    const start = () => {
-        hfAutoPreloadScheduled = false;
-        if (navigator.connection?.saveData) {
-            setHFAutoModelStatus({ state: 'fallback', message: 'Data Saver is on. The model will load only when Generate is pressed.', progress: 0, icon: 'data_saver_on' });
-            return;
-        }
-        loadHFAutoModel().catch(() => { /* status and fallback are handled above */ });
-    };
-    if ('requestIdleCallback' in window) window.requestIdleCallback(start, { timeout: 1800 });
-    else window.setTimeout(start, 900);
-}
-
 function initHuggingFaceAutoModel() {
-    // Retire tokens saved by older versions: this path is deliberately keyless.
-    try { localStorage.removeItem('hfApiToken'); } catch { /* ignore */ }
-    setHFAutoModelStatus({ state: 'starting', message: 'Automatic keyless model loading is queued…', progress: 0, icon: 'progress_activity', spinning: true });
-    scheduleHFAutoModelPreload();
+    try { localStorage.removeItem('hfApiToken'); } catch { /* storage unavailable */ }
+    const update = () => {
+        const configured = Boolean(document.getElementById('hf-med-file').files[0] || document.getElementById('hf-med-token').value.trim());
+        setHFAutoModelStatus({ state: 'ready', icon: 'memory', progress: 0, message: configured
+            ? 'MedGemma 2 E4B will load when you generate.'
+            : 'Compact mode until a MedGemma file or read token is supplied.' });
+    };
+    document.getElementById('hf-med-file').addEventListener('change', update);
+    document.getElementById('hf-med-token').addEventListener('input', update);
+    update();
 }
 
 function initGenerationSourceSelector() {
@@ -5237,16 +5222,16 @@ function setupKnowledgeBase() {
             <div class="toolbar-row" style="display: flex; gap: 10px; width: 100%; margin-bottom: 10px;">
                 <div class="search-wrapper" style="flex: 1; position: relative;">
                     <span class="material-symbols-rounded" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 1.2rem;">search</span>
-                    <input type="text" id="library-search" placeholder="Search saved infographics..." value="${currentSearchTerm}" 
+                    <input type="text" id="library-search" aria-label="Search saved infographics" placeholder="Search your library" value="${escapeHtml(currentSearchTerm)}"
                         style="width: 100%; padding: 8px 30px 8px 35px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 0.9rem;">
                     ${currentSearchTerm ? `
-                        <button id="clear-search-btn" style="position: absolute; right: 5px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; color: #94a3b8; padding: 2px; display: flex;">
+                        <button id="clear-search-btn" aria-label="Clear search" style="position: absolute; right: 5px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; color: #94a3b8; padding: 2px; display: flex;">
                             <span class="material-symbols-rounded" style="font-size: 1.2rem;">close</span>
                         </button>
                     ` : ''}
                 </div>
                 <div class="sort-wrapper">
-                    <select id="sort-select" style="padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 0.9rem; background-color: white; cursor: pointer;">
+                    <select id="sort-select" aria-label="Sort infographics" style="padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 0.9rem; background-color: white; cursor: pointer;">
                         <option value="date" ${currentSortMode === 'date' ? 'selected' : ''}>Sort by Date Added</option>
                         <option value="name" ${currentSortMode === 'name' ? 'selected' : ''}>Sort by Name</option>
                         <option value="read" ${currentSortMode === 'read' ? 'selected' : ''}>Sort by Read/Unread</option>
@@ -5255,7 +5240,7 @@ function setupKnowledgeBase() {
                     </select>
                 </div>
                 <div class="content-filter-wrapper">
-                    <select id="content-type-filter" style="padding: 8px 10px; border: 1px solid ${currentContentFilter !== 'all' ? '#8b5cf6' : '#e2e8f0'}; border-radius: 6px; font-size: 0.9rem; background-color: ${currentContentFilter !== 'all' ? '#f5f3ff' : 'white'}; cursor: pointer; color: ${currentContentFilter !== 'all' ? '#6d28d9' : 'inherit'}; font-weight: ${currentContentFilter !== 'all' ? '600' : 'normal'};">
+                    <select id="content-type-filter" aria-label="Filter by content type" style="padding: 8px 10px; border: 1px solid ${currentContentFilter !== 'all' ? '#8b5cf6' : '#e2e8f0'}; border-radius: 6px; font-size: 0.9rem; background-color: ${currentContentFilter !== 'all' ? '#f5f3ff' : 'white'}; cursor: pointer; color: ${currentContentFilter !== 'all' ? '#6d28d9' : 'inherit'}; font-weight: ${currentContentFilter !== 'all' ? '600' : 'normal'};">
                         ${CONTENT_TYPE_FILTERS.map(f => `<option value="${f.id}" ${currentContentFilter === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
                     </select>
                 </div>
@@ -5309,13 +5294,14 @@ function setupKnowledgeBase() {
         const searchInput = toolbar.querySelector('#library-search');
         if (searchInput) {
             searchInput.addEventListener('input', (e) => {
+                const caret = e.target.selectionStart;
                 currentSearchTerm = e.target.value;
                 renderLibraryList();
                 // Restore focus after re-render
                 const newInput = modal.querySelector('#library-search');
                 if (newInput) {
                     newInput.focus();
-                    newInput.setSelectionRange(newInput.value.length, newInput.value.length);
+                    newInput.setSelectionRange(caret, caret);
                 }
             });
         }
@@ -5640,7 +5626,7 @@ function setupKnowledgeBase() {
         if (filteredLibrary.length === 0) {
             emptyMsg.style.display = 'flex';
             emptyMsg.innerHTML = currentSearchTerm
-                ? `<p>No results found for "${currentSearchTerm}"</p>`
+                ? `<p>No results found for "${escapeHtml(currentSearchTerm)}"</p>`
                 : `<div class="empty-icon-container"><span class="material-symbols-rounded">folder_open</span></div><h3>No Saved Infographics</h3><p>Generate an infographic and click "Save" to build your knowledge base.</p>`;
             listContainer.style.display = 'none';
         } else {
@@ -5689,7 +5675,7 @@ function setupKnowledgeBase() {
                         <button class="btn-small btn-rename" data-id="${item.id}" title="Rename">
                             <span class="material-symbols-rounded" style="font-size: 1rem;">edit</span>
                         </button>
-                        <button class="btn-small btn-load" data-id="${item.id}">Load</button>
+                        <button class="btn-small btn-load" data-id="${item.id}">Open</button>
                         <button class="btn-small btn-delete" data-id="${item.id}" title="Delete">
                             <span class="material-symbols-rounded" style="font-size: 1.2rem;">delete</span>
                         </button>
@@ -5802,14 +5788,6 @@ function setupKnowledgeBase() {
                         }
                         clinicalImages = [];
                         currentInfographicData = targetItem.data;
-                        if (!currentInfographicData.clinicalImages) {
-                            loadClinicalImagesFromIDB(currentInfographicData.title).then(imgs => {
-                                clinicalImages = imgs || [];
-                                if (imgs && imgs.length) currentInfographicData.clinicalImages = imgs;
-                            });
-                        } else {
-                            clinicalImages = currentInfographicData.clinicalImages;
-                        }
                         renderInfographic(targetItem.data);
                         modal.classList.remove('active');
                     }
@@ -6971,7 +6949,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     restoreTodayInfographicBadge();
     await initGeminiApiKeys();
     initGenerationSourceSelector();
-    if (getSelectedGenerationSource() === 'web-llm') initHuggingFaceAutoModel();
+    initHuggingFaceAutoModel();
     initTopicDefault();
     await initLibraryCache();
     refreshPublishedRadar().catch(error => console.info('Using the saved Radar edition.', error.message));
@@ -7851,7 +7829,8 @@ function setLoading(isLoading) {
     }
 }
 
-function showGeneratedInfographic(data) {
+function showGeneratedInfographic(data, newlyGenerated = false) {
+    if (newlyGenerated) data.webPhotoConsent = document.getElementById('compose-photos').checked;
     currentInfographicData = data;
     renderInfographic(data);
 }
@@ -7912,13 +7891,20 @@ generateBtn.addEventListener('click', async () => {
         setLoading(true);
         try {
             const hfData = await generateInfographicWithHuggingFace(combinedInput);
-            showGeneratedInfographic(hfData);
+            showGeneratedInfographic(hfData, true);
         } catch (hfError) {
-            console.error('HF Med Auto generation error:', hfError);
+            if (document.getElementById('hf-med-file').files[0] || document.getElementById('hf-med-token').value.trim()) {
+                const message = hfError.message === 'Choose medgemma-2-e4b-it.litertlm for the browser.' ? hfError.message : 'MedGemma could not finish. Check WebGPU support, model access and available memory, or clear the file and token for compact mode.';
+                setHFAutoModelStatus({ state: 'error', message, icon: 'error' });
+                showToast(message, 'error');
+                document.querySelector('.engine-drawer').open = true;
+                return;
+            }
+            console.error('Compact generation error:', hfError);
             try {
                 showToast('The local model is unavailable. Completing with the keyless clinical fallback…', 'warning');
                 const fallbackData = await buildKeylessHFMedicalInfographic(combinedInput, '');
-                showGeneratedInfographic(fallbackData);
+                showGeneratedInfographic(fallbackData, true);
             } catch (fallbackError) {
                 const message = fallbackError?.message || hfError?.message || 'No configured model could generate this infographic.';
                 outputContainer.classList.remove('empty-state');
@@ -7960,7 +7946,7 @@ generateBtn.addEventListener('click', async () => {
         if (data && !data.generationPrompt) {
             data.generationPrompt = combinedInput;
         }
-        showGeneratedInfographic(data);
+        showGeneratedInfographic(data, true);
     } catch (error) {
         if (generationSource === 'gemini' && isGeminiRateLimitError(error)) {
             console.info('Gemini generation paused by the project quota:', getGeminiErrorMessage(error));
@@ -8448,14 +8434,14 @@ function getHFAutoClinicalProfile(topic) {
 async function buildKeylessHFMedicalInfographic(topic, modelSynthesis = '') {
     const topicLabel = getHFAutoTopicLabel(topic);
     const profile = getHFAutoClinicalProfile(topic);
-    const synthesis = modelSynthesis || 'The evidence-first clinical framework was used while the optional on-device model continues loading. The complete infographic remains available without credentials.';
+    const synthesis = modelSynthesis || 'This outline uses a clinical study template. No model-generated synthesis is available.';
     const sections = [
         {
             title: 'Clinical orientation', icon: 'visibility', type: 'key_point', layout: 'full_width', color_theme: 'blue',
             content: [profile.focus, 'Define the patient population, time course and anatomical localization.', 'Distinguish typical patterns from atypical features that require escalation.'], references: []
         },
         {
-            title: 'On-device HF synthesis', icon: 'memory', type: 'plain_text', layout: 'full_width', color_theme: 'purple',
+            title: modelSynthesis ? 'On-device synthesis' : 'Study framework', icon: 'memory', type: 'plain_text', layout: 'full_width', color_theme: 'purple',
             content: synthesis, references: []
         },
         {
@@ -8496,27 +8482,56 @@ async function buildKeylessHFMedicalInfographic(topic, modelSynthesis = '') {
         }
     ];
     const data = {
-        title: `HF Med Auto — ${topicLabel}`,
-        summary: `A keyless ophthalmology learning infographic generated in the browser. The Hugging Face model supplies a concise synthesis when available; clinical structure, safety checks and verified-source lookup remain deterministic.`,
+        title: topicLabel,
+        summary: `Ophthalmology study outline. ${modelSynthesis ? HF_BROWSER_MODEL.name + " supplied the synthesis." : "Prepared using the clinical template."}`,
         sections,
         generatedAt: new Date().toISOString(),
         generationPrompt: topic,
         generatedWith: modelSynthesis
             ? `Hugging Face Transformers.js · ${HF_BROWSER_MODEL.name} (${hfBrowserModelDevice || 'on-device'})`
             : 'HF Med Auto · evidence-first keyless fallback',
-        hfModelId: HF_BROWSER_MODEL.id,
+        hfModelId: modelSynthesis ? HF_BROWSER_MODEL.id : null,
         keyless: true
     };
     await ensureSectionCitations(data, topicLabel);
     return data;
 }
 
-/**
- * Generate a complete infographic without API credentials. The public
- * Hugging Face model enriches the deterministic clinical framework when it is
- * ready; download, runtime or memory failures never block generation.
- */
+async function generateMedGemmaPoster(topic, model, loadRuntime = () => import('https://cdn.jsdelivr.net/npm/@litert-lm/core@0.20.1/+esm')) {
+    if (!navigator.gpu) throw new Error('WebGPU is unavailable.');
+    setHFAutoModelStatus({ message: 'Loading MedGemma 2 E4B on this device…', icon: 'memory', spinning: true });
+    const { Engine } = await loadRuntime();
+    const engine = await Engine.create({ model, mainExecutorSettings: { maxNumTokens: 8192 } });
+    let conversation;
+    try {
+        conversation = await engine.createConversation({ preface: { extra_context: { enable_thinking: false } }, sessionConfig: { maxOutputTokens: 2048 } });
+        setHFAutoModelStatus({ message: 'MedGemma is writing the infographic…', spinning: true });
+        const prompt = 'Create a concise ophthalmology teaching infographic for the following topic and source material. Return only JSON containing title, summary and sections. Each of 3 to 6 sections has a title and content as an array of short plain-text bullets. Use the provided evidence, acknowledge uncertainty, and omit unsupported claims, citations, URLs and markup.\n\n' + topic.slice(0, 12000);
+        const reply = await conversation.sendMessage(prompt);
+        const raw = parseInfographicJsonResponse(reply.content.filter(part => part.type === 'text').map(part => part.text).join(''));
+        const sections = (Array.isArray(raw?.sections) ? raw.sections : [])
+            .filter(section => typeof section?.title === 'string' && Array.isArray(section.content))
+            .map(section => ({ title: section.title.trim(), content: section.content.filter(line => typeof line === 'string' && line.trim()),
+                type: 'key_point', icon: 'menu_book', references: [] }))
+            .filter(section => section.title && section.content.length);
+        if (!sections.length || typeof raw.title !== 'string' || !raw.title.trim()) throw new Error('Incomplete infographic.');
+        const data = { title: raw.title, summary: typeof raw.summary === 'string' ? raw.summary : '', sections,
+            generatedWith: 'MedGemma 2 E4B · on device', hfModelId: MEDGEMMA_REPO, generationPrompt: topic, generatedAt: new Date().toISOString() };
+        await ensureSectionCitations(data, getHFAutoTopicLabel(topic));
+        setHFAutoModelStatus({ state: 'ready', message: 'Generated with MedGemma 2 E4B.', progress: 100, icon: 'check_circle' });
+        return data;
+    } finally {
+        try { await conversation?.delete(); } finally { await engine.delete(); }
+    }
+}
+
 async function generateInfographicWithHuggingFace(topic) {
+    const file = document.getElementById('hf-med-file').files[0];
+    const token = document.getElementById('hf-med-token').value.trim();
+    if (file && file.name !== 'medgemma-2-e4b-it.litertlm') throw new Error('Choose medgemma-2-e4b-it.litertlm for the browser.');
+    if (file || token) {
+        return generateMedGemmaPoster(topic, file || { url: 'hf://' + MEDGEMMA_REPO + '/medgemma-2-e4b-it.litertlm', accessToken: token });
+    }
     let modelSynthesis = '';
     try {
         modelSynthesis = await generateHFAutoClinicalSynthesis(topic);
@@ -10599,6 +10614,9 @@ function renderInfographic(data) {
         data.sections = Object.values(data.sections || {});
     }
 
+    currentInfographicData = data;
+    clinicalImages = data.clinicalImages || [];
+    restorePosterPhotos(data).catch(error => console.warn('Saved photo lookup failed:', error));
     // Log successful load for debugging
     console.log(`[Render] Loading infographic: "${data.title}" with ${data.sections.length} sections`);
 
@@ -10684,6 +10702,7 @@ function renderInfographic(data) {
         </h1>
         <div class="header-content-wrapper" style="display: flex; gap: 2rem; align-items: start; flex-wrap: wrap;">
             <div style="flex: 1; display: flex; flex-direction: column; gap: 0.5rem;">
+                ${data.generatedWith ? `<small class="poster-generator">${escapeHtml(data.generatedWith)}</small>` : ''}
                 <p class="poster-summary" style="margin: 0; font-size: 1.1rem; line-height: 1.6; color: #475569;">${escapeHtml(data.summary)}</p>
                 ${data.generationPrompt ? `<button type="button" class="prompt-toggle-btn" id="prompt-toggle-btn" aria-expanded="false" aria-controls="prompt-panel"><span class="material-symbols-rounded">visibility</span><span class="prompt-toggle-label">Show prompt</span></button>` : ''}
             </div>
@@ -10888,15 +10907,16 @@ function renderInfographic(data) {
         console.warn('[Citations] Background citation enrichment failed:', error?.message || error);
     });
     if (data.webPhotoConsent === true) {
-        attachRelevantWebClinicalImages(data, { onProgress: updateWebPhotoConsentProgress })
+        attachRelevantWebClinicalImages(data, { onProgress: (...args) => { if (currentInfographicData === data) updateWebPhotoConsentProgress(...args); } })
             .then(() => {
+                if (currentInfographicData !== data || !data.webPhotoConsent) return;
                 const total = getSectionWebClinicalImagesCount(data);
                 updateWebPhotoConsentStatus(total
                     ? `${total} credited photo${total === 1 ? '' : 's'} attached to relevant sections.`
                     : WEB_PHOTO_EMPTY_MESSAGE, total ? 'success' : 'warning');
             })
             .catch(error => {
-                updateWebPhotoConsentStatus('Could not retrieve licensed photos. Use Retry photos to try again.', 'error');
+                if (currentInfographicData === data) updateWebPhotoConsentStatus('Could not retrieve licensed photos. Use Find missing photos to try again.', 'error');
                 console.warn('[ClinicalImages] Approved web-image lookup failed:', error?.message || error);
             });
     }
@@ -13584,9 +13604,33 @@ function showToast(message, type) {
 let clinicalImages = [];
 
 const WEB_CLINICAL_IMAGE_LIMIT = 6;
-const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 8;
-const WEB_PHOTO_EMPTY_MESSAGE = 'No strong licensed clinical or investigation match was found. Use Retry photos to broaden the modality-aware search, or add a local image.';
-const webPhotoFetchInFlight = new WeakSet();
+const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 9;
+const pendingPhotoRestores = new WeakMap();
+
+function refreshPosterPhotos(data) {
+    if (currentInfographicData !== data) return;
+    clinicalImages = data.clinicalImages || [];
+    updateRenderedSectionClinicalPhotos(data);
+    renderWebClinicalImages(data);
+    updateClinicalImagesGallery();
+}
+
+function restorePosterPhotos(data) {
+    if (pendingPhotoRestores.has(data)) return pendingPhotoRestores.get(data);
+    if (Array.isArray(data.clinicalImages)) return Promise.resolve();
+    const restore = loadClinicalImagesFromIDB(data.title).then(stored => {
+        const merged = new Map();
+        for (const image of [...stored, ...(data.clinicalImages || [])]) {
+            merged.set(image.id || image.sourceUrl || image.dataUrl || image, image);
+        }
+        data.clinicalImages = [...merged.values()];
+        if (data.clinicalImages.length) refreshPosterPhotos(data);
+    }).finally(() => pendingPhotoRestores.delete(data));
+    pendingPhotoRestores.set(data, restore);
+    return restore;
+}
+const WEB_PHOTO_EMPTY_MESSAGE = 'No strong licensed clinical or investigation match was found. Use Find missing photos to broaden the modality-aware search, or add a local image.';
+const webPhotoFetchInFlight = new WeakMap();
 const wikimediaClinicalSearchCache = new Map();
 const institutionalClinicalSearchCache = new Map();
 const openverseClinicalSearchCache = new Map();
@@ -14038,7 +14082,7 @@ async function searchOpenverseClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_L
         mature: 'false'
     });
     const searchResult = await getCachedClinicalImageResource(openverseClinicalSearchCache, params.toString(), 30, async () => {
-        const response = await fetch(`https://api.openverse.org/v1/images/?${params.toString()}`);
+        const response = await fetch(`https://api.openverse.org/v1/images/?${params.toString()}`, { signal: globalThis.AbortSignal?.timeout?.(8000) });
         if (!response.ok) throw new Error(`Openverse returned ${response.status}`);
         return response.json();
     });
@@ -14144,7 +14188,7 @@ async function searchWikimediaClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_L
         iiurlwidth: '1000'
     });
     const searchResult = await getCachedClinicalImageResource(wikimediaClinicalSearchCache, params.toString(), 40, async () => {
-        const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`);
+        const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`, { signal: globalThis.AbortSignal?.timeout?.(8000) });
         if (!response.ok) throw new Error(`Wikimedia Commons returned ${response.status}`);
         return response.json();
     });
@@ -14160,6 +14204,7 @@ async function searchWikimediaClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_L
             id: `wikimedia_${page.pageid || alt}`,
             alt,
             dataUrl: imageUrl,
+            fallbackUrl: normalizeCitationUrl(info.url),
             sourceUrl: pageUrl,
             source: 'Wikimedia Commons',
             mimeType: info.mime || '',
@@ -14200,7 +14245,7 @@ async function searchTrustedInstitutionalClinicalImages(topic, limit = WEB_CLINI
         iiurlwidth: '1000'
     });
     const searchResult = await getCachedClinicalImageResource(institutionalClinicalSearchCache, params.toString(), 40, async () => {
-        const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`);
+        const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`, { signal: globalThis.AbortSignal?.timeout?.(8000) });
         if (!response.ok) throw new Error(`Wikimedia institutional search returned ${response.status}`);
         return response.json();
     });
@@ -14504,6 +14549,7 @@ async function searchTrustedYouTubeClinicalImages(topic, limit = WEB_CLINICAL_IM
 async function searchCreditedClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_LIMIT) {
     const providers = [
         searchWikimediaClinicalImages(topic, limit),
+        searchOpenverseClinicalImages(topic, limit),
         searchTrustedInstitutionalClinicalImages(topic, limit),
         searchTrustedYouTubeClinicalImages(topic, limit)
     ];
@@ -14530,6 +14576,14 @@ function getSectionWebClinicalImages(data, sectionIndex) {
         && isRelevantOphthalmicStoredImage(image, data));
 }
 
+outputContainer.addEventListener('error', event => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.dataset.photoFallback) return;
+    const fallback = image.dataset.photoFallback;
+    delete image.dataset.photoFallback;
+    if (fallback !== image.src) image.src = fallback;
+}, true);
+
 function renderSectionClinicalPhotos(data, sectionIndex) {
     const images = getSectionWebClinicalImages(data, sectionIndex);
     if (!images.length) return '';
@@ -14542,7 +14596,7 @@ function renderSectionClinicalPhotos(data, sectionIndex) {
             const licenseLabel = escapeHtml(image.license || 'Licence details');
             return `<figure class="section-clinical-photo">
                 <a href="${escapeHtml(image.sourceUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open image source">
-                    <img src="${escapeHtml(image.dataUrl)}" alt="${escapeHtml(image.alt)}" loading="lazy" crossorigin="anonymous">
+                    <img src="${escapeHtml(image.dataUrl)}" alt="${escapeHtml(image.alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-photo-fallback="${escapeHtml(normalizeCitationUrl(image.fallbackUrl) || '')}">
                 </a>
                 <figcaption><span>${escapeHtml(image.alt)}</span><small><a href="${escapeHtml(image.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(image.source || 'View source')}</a>${modalities}${creator}${image.licenseUrl ? ` · <a href="${escapeHtml(image.licenseUrl)}" target="_blank" rel="noopener noreferrer">${licenseLabel}</a>` : ` · ${licenseLabel}`}</small></figcaption>
             </figure>`;
@@ -14582,7 +14636,7 @@ function createWebPhotoConsentControl(data) {
         </label>
         <div class="web-photo-consent-actions">
             <span id="web-photo-consent-status" class="web-photo-consent-status" data-status="info">${sectionPhotoCount ? `${sectionPhotoCount} credited section photo${sectionPhotoCount === 1 ? '' : 's'} attached.` : 'Photo fetching is off.'}</span>
-            <button type="button" id="web-photo-retry-btn" class="web-photo-retry-btn"><span class="material-symbols-rounded">refresh</span>Retry photos</button>
+            <button type="button" id="web-photo-retry-btn" class="web-photo-retry-btn"><span class="material-symbols-rounded">refresh</span>Find missing photos</button>
         </div>`;
     const checkbox = control.querySelector('#web-photo-consent-checkbox');
     const retryButton = control.querySelector('#web-photo-retry-btn');
@@ -14595,14 +14649,15 @@ function createWebPhotoConsentControl(data) {
         updateWebPhotoConsentStatus(force ? 'Retrying with all licensed photo sources…' : 'Starting section-by-section photo search…', 'loading');
         try {
             await persistInfographicEnhancementsLocally(data);
-            const images = await attachRelevantWebClinicalImages(data, { force, onProgress: updateWebPhotoConsentProgress });
+            const images = await attachRelevantWebClinicalImages(data, { onProgress: (...args) => { if (currentInfographicData === data) updateWebPhotoConsentProgress(...args); } });
+            if (currentInfographicData !== data || !data.webPhotoConsent) return;
             const total = getSectionWebClinicalImagesCount(data);
             updateWebPhotoConsentStatus(total
                 ? `${total} credited photo${total === 1 ? '' : 's'} attached to relevant sections.`
                 : WEB_PHOTO_EMPTY_MESSAGE, total ? 'success' : 'warning');
             if (images.length) showToast(`${images.length} new credited section photo${images.length === 1 ? '' : 's'} added.`, 'success');
         } catch (error) {
-            updateWebPhotoConsentStatus('Could not retrieve licensed photos. Use Retry photos to try again.', 'error');
+            if (currentInfographicData === data) updateWebPhotoConsentStatus('Could not retrieve licensed photos. Use Find missing photos to try again.', 'error');
             showToast('Could not retrieve web clinical photos. Please try again.', 'error');
         } finally {
             checkbox.disabled = false;
@@ -14653,7 +14708,7 @@ function renderWebClinicalImages(data) {
         </div>
         <div class="web-clinical-images-grid">
             ${images.map(image => {
-                const credit = [image.source, image.license].filter(Boolean).join(' · ');
+                const credit = [image.source, image.license, image.attribution].filter(Boolean).join(' · ');
                 return `<a class="web-clinical-image" href="${escapeHtml(image.sourceUrl)}" target="_blank" rel="noopener noreferrer">
                     <img src="${escapeHtml(image.dataUrl)}" alt="${escapeHtml(image.alt)}" loading="lazy">
                     <span>${escapeHtml(image.alt)}</span>
@@ -14664,99 +14719,82 @@ function renderWebClinicalImages(data) {
     poster.appendChild(section);
 }
 
-async function attachRelevantWebClinicalImages(data, { force = false, onProgress = null } = {}) {
-    if (!data || !Array.isArray(data.sections) || webPhotoFetchInFlight.has(data)) return [];
-    if (data.webPhotoConsent !== true) return [];
-    webPhotoFetchInFlight.add(data);
-    try {
-        const baseTopic = getClinicalImageSearchTopic(data);
-        const topicCore = buildCitationSearchQuery(baseTopic, '', false).split(/\s+/).slice(0, 6).join(' ');
-        // Remove previously fetched web images that fail the stricter ocular
-        // metadata gate. Non-web and user-imported clinical images are never
-        // touched.
-        const previousImages = data.clinicalImages || [];
-        data.clinicalImages = previousImages.filter(image => !image?.webSource
-            || (hasRenderableClinicalImageUrl(image) && isRelevantOphthalmicStoredImage(image, data)));
-        const prunedImageCount = previousImages.length - data.clinicalImages.length;
-        const known = new Set(data.clinicalImages.flatMap(image => [image?.id, image?.sourceUrl]).filter(Boolean));
-        const sourcePipelineUpgradeNeeded = Number(data.webPhotoSourcePipelineVersion || 0) < WEB_PHOTO_SOURCE_PIPELINE_VERSION;
-        const targets = data.sections.map((section, sectionIndex) => ({
-            section,
-            sectionIndex,
-            visualContext: getClinicalSectionVisualContext(section, baseTopic)
-        }))
-            .filter(({ sectionIndex }) => force
-                || sourcePipelineUpgradeNeeded
-                || !getSectionWebClinicalImages(data, sectionIndex).length);
-        const flexibleContext = [baseTopic, data.title, ...targets.map(({ visualContext }) => visualContext?.query)]
-            .filter(Boolean).join(' ');
-        const flexibleCandidates = targets.length
-            ? await searchFlexibleClinicalImages(flexibleContext, Math.min(24, Math.max(12, targets.length * 2))).catch(error => {
-                console.info('[ClinicalImages] Broader licensed-source search unavailable:', error?.message || error);
-                return [];
-            })
-            : [];
-        const newImages = [];
-        let completed = 0;
-        for (let start = 0; start < targets.length; start += 3) {
-            const batch = targets.slice(start, start + 3);
-            const results = await Promise.all(batch.map(async ({ section, sectionIndex, visualContext }) => {
-                const sectionCore = getClinicalImageTopicTokens(visualContext?.text || section?.title).slice(0, 8).join(' ');
-                const modalityCore = (visualContext?.modalities || []).map(modality => modality.label).join(' ');
-                const query = `${topicCore || baseTopic} ${sectionCore} ${modalityCore}`.replace(/\s+/g, ' ').trim().slice(0, 240);
-                try {
-                    let candidates = [...await searchCreditedClinicalImages(query, 12), ...flexibleCandidates];
-                    let image = candidates.find(candidate => !known.has(candidate.id)
-                        && !known.has(candidate.sourceUrl)
-                        && isFlexibleImageSuitableForSection(candidate, section?.title, visualContext));
-                    if (!image && sectionCore) {
-                        candidates = [...await searchCreditedClinicalImages(topicCore || baseTopic, 18), ...flexibleCandidates];
-                        image = candidates.find(candidate => !known.has(candidate.id)
-                            && !known.has(candidate.sourceUrl)
-                            && isFlexibleImageSuitableForSection(candidate, section?.title, visualContext));
-                    }
-                    if (!image) return null;
-                    known.add(image.id);
-                    known.add(image.sourceUrl);
-                    return {
-                        ...image,
-                        sectionIndex,
-                        sectionTitle: String(section?.title || ''),
-                        searchQuery: query,
-                        requestedModalities: (visualContext?.modalities || []).map(modality => modality.label)
-                    };
-                } catch (error) {
-                    console.warn(`[ClinicalImages] Section lookup failed for "${section?.title || sectionIndex}":`, error?.message || error);
-                    return null;
+function attachRelevantWebClinicalImages(data, { onProgress = null } = {}) {
+    if (!Array.isArray(data?.sections) || data.webPhotoConsent !== true) return Promise.resolve([]);
+    if (webPhotoFetchInFlight.has(data)) return webPhotoFetchInFlight.get(data);
+    const search = findMissingPosterPhotos(data, onProgress).finally(() => webPhotoFetchInFlight.delete(data));
+    webPhotoFetchInFlight.set(data, search);
+    return search;
+}
+
+async function findMissingPosterPhotos(data, onProgress) {
+    await restorePosterPhotos(data);
+    const baseTopic = getClinicalImageSearchTopic(data);
+    const topicCore = buildCitationSearchQuery(baseTopic, '', false).split(/\s+/).slice(0, 6).join(' ');
+    // Remove previously fetched web images that fail the stricter ocular
+    // metadata gate. Non-web and user-imported clinical images are never
+    // touched.
+    const previousImages = data.clinicalImages || [];
+    data.clinicalImages = previousImages.filter(image => !image?.webSource
+        || (hasRenderableClinicalImageUrl(image) && isRelevantOphthalmicStoredImage(image, data)));
+    const prunedImageCount = previousImages.length - data.clinicalImages.length;
+    const known = new Set(data.clinicalImages.flatMap(image => [image?.id, image?.sourceUrl, image?.dataUrl]).filter(Boolean));
+    const sourcePipelineUpgradeNeeded = Number(data.webPhotoSourcePipelineVersion || 0) < WEB_PHOTO_SOURCE_PIPELINE_VERSION;
+    const targets = data.sections.map((section, sectionIndex) => ({
+        section,
+        sectionIndex,
+        visualContext: getClinicalSectionVisualContext(section, baseTopic)
+    }))
+        .filter(({ sectionIndex }) => !getSectionWebClinicalImages(data, sectionIndex).length);
+    let broaderSearch;
+    const broaderCandidates = () => broaderSearch ||= searchFlexibleClinicalImages(baseTopic, 18).catch(() => []);
+    const newImages = [];
+    let completed = 0;
+    for (let start = 0; start < targets.length; start += 3) {
+        if (!data.webPhotoConsent) return [];
+        const batch = targets.slice(start, start + 3);
+        const results = await Promise.all(batch.map(async ({ section, sectionIndex, visualContext }) => {
+            const modality = visualContext?.modalities?.[0]?.label;
+            const sectionCore = modality || getClinicalImageTopicTokens(section?.title).slice(0, 2).join(' ');
+            const query = [topicCore || baseTopic, sectionCore].filter(Boolean).join(' ');
+            const suitable = candidate => !known.has(candidate.id) && !known.has(candidate.sourceUrl)
+                && !known.has(candidate.dataUrl) && isRelevantOphthalmicImage(candidate, baseTopic)
+                && isFlexibleImageSuitableForSection(candidate, section?.title, visualContext);
+            try {
+                let image = (await searchCreditedClinicalImages(query, 12)).find(suitable);
+                if (!image && query !== (topicCore || baseTopic)) {
+                    image = (await searchCreditedClinicalImages(topicCore || baseTopic, 18)).find(suitable);
                 }
-            }));
-            results.filter(Boolean).forEach(image => newImages.push(image));
-            completed += batch.length;
-            if (typeof onProgress === 'function') onProgress(completed, targets.length, newImages.length);
-        }
-        data.webPhotoSourcePipelineVersion = WEB_PHOTO_SOURCE_PIPELINE_VERSION;
-        if (!newImages.length) {
-            if (prunedImageCount || sourcePipelineUpgradeNeeded) {
-                if (currentInfographicData === data) clinicalImages = data.clinicalImages;
-                await saveClinicalImagesToIDB(data.title, data.clinicalImages);
-                await persistInfographicEnhancementsLocally(data);
-                updateRenderedSectionClinicalPhotos(data);
-                renderWebClinicalImages(data);
-                updateClinicalImagesGallery();
+                if (!image) image = (await broaderCandidates()).find(suitable);
+                if (!image) return null;
+                known.add(image.id);
+                known.add(image.sourceUrl);
+                known.add(image.dataUrl);
+                return {
+                    ...image,
+                    sectionIndex,
+                    sectionTitle: String(section?.title || ''),
+                    searchQuery: query,
+                    requestedModalities: (visualContext?.modalities || []).map(modality => modality.label)
+                };
+            } catch (error) {
+                console.warn(`[ClinicalImages] Section lookup failed for "${section?.title || sectionIndex}":`, error?.message || error);
+                return null;
             }
-            return [];
-        }
+        }));
+        results.filter(Boolean).forEach(image => newImages.push(image));
+        completed += batch.length;
+        if (typeof onProgress === 'function') onProgress(completed, targets.length, newImages.length);
+    }
+    if (!data.webPhotoConsent) return [];
+    data.webPhotoSourcePipelineVersion = WEB_PHOTO_SOURCE_PIPELINE_VERSION;
+    if (newImages.length || prunedImageCount || sourcePipelineUpgradeNeeded) {
         data.clinicalImages = [...(data.clinicalImages || []), ...newImages];
-        if (currentInfographicData === data) clinicalImages = data.clinicalImages;
         await saveClinicalImagesToIDB(data.title, data.clinicalImages);
         await persistInfographicEnhancementsLocally(data);
-        updateRenderedSectionClinicalPhotos(data);
-        renderWebClinicalImages(data);
-        updateClinicalImagesGallery();
-        return newImages;
-    } finally {
-        webPhotoFetchInFlight.delete(data);
+        refreshPosterPhotos(data);
     }
+    return newImages;
 }
 
 async function openClinicalDB() {
@@ -14811,17 +14849,18 @@ function setupClinicalImages() {
     importBtn.onclick = () => input.click();
     if (webSearchBtn) {
         webSearchBtn.onclick = async () => {
-            if (!currentInfographicData) return;
-            currentInfographicData.webPhotoConsent = true;
+            const data = currentInfographicData;
+            if (!data) return;
+            data.webPhotoConsent = true;
             const consentCheckbox = outputContainer.querySelector('#web-photo-consent-checkbox');
             if (consentCheckbox) consentCheckbox.checked = true;
-            await persistInfographicEnhancementsLocally(currentInfographicData);
+            await persistInfographicEnhancementsLocally(data);
             const originalLabel = webSearchBtn.innerHTML;
             webSearchBtn.disabled = true;
             webSearchBtn.innerHTML = '<span class="material-symbols-rounded" style="font-size:0.9rem;">progress_activity</span> Searching…';
             try {
-                const images = await attachRelevantWebClinicalImages(currentInfographicData, { force: true, onProgress: updateWebPhotoConsentProgress });
-                if (!images.length) showToast('No additional suitable section photos were found.', 'warning');
+                const images = await attachRelevantWebClinicalImages(data, { onProgress: (...args) => { if (currentInfographicData === data) updateWebPhotoConsentProgress(...args); } });
+                if (currentInfographicData === data && !images.length) showToast('No additional suitable section photos were found.', 'warning');
             } catch (error) {
                 showToast('Could not retrieve web clinical photos. Please try again.', 'error');
             } finally {
@@ -17052,14 +17091,6 @@ function setupCommunityHub() {
                 } catch { /* ignore */ }
                 clinicalImages = [];
                 currentInfographicData = contentData;
-                if (!currentInfographicData.clinicalImages) {
-                    loadClinicalImagesFromIDB(currentInfographicData.title).then(imgs => {
-                        clinicalImages = imgs || [];
-                        if (imgs && imgs.length) currentInfographicData.clinicalImages = imgs;
-                    });
-                } else {
-                    clinicalImages = currentInfographicData.clinicalImages;
-                }
                 renderInfographic(contentData);
                 communityModal.classList.remove('active');
                 // Optional: Scroll to top

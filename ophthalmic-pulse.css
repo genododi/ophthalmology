@@ -439,3 +439,25 @@
 @media print {
     .ophthalmic-event-ticker, .ophthalmic-pulse-overlay { display: none !important; }
 }
+
+.ophthalmic-event-ticker { display: flex; gap: .65rem; background: #173c35; border-color: #47665c; border-radius: 9px; box-shadow: 0 4px 14px #152b232b; }
+.ophthalmic-event-ticker::before { display: none; }
+.pulse-ticker-label { color: #d9e5ce; }
+.pulse-ticker-link { flex: 1; display: flex; align-items: center; gap: .75rem; }
+.ticker-date { display: grid; justify-items: center; line-height: 1; gap: 2px; min-width: 32px; font-size: .6rem; letter-spacing: .08em; color: #e7cf93; }
+.ticker-date b { font: 500 1.35rem/1 Georgia,serif; }
+.pulse-ticker-copy { flex-direction: column; align-items: flex-start; gap: 2px; overflow: hidden; }
+.pulse-ticker-copy strong { max-width: 100%; }
+.pulse-ticker-copy span { color: #cee1d7; }
+.pulse-ticker-open, .pulse-ticker-control { min-width: 36px; min-height: 36px; border-radius: 5px; }
+.pulse-ticker-control { display: grid; place-items: center; color: #f2f5e9; background: transparent; border: 1px solid #829b8f; cursor: pointer; }
+.pulse-ticker-control[hidden] { display: none; }
+.pulse-ticker-open { background: #edf1e4; color: #163b32; }
+.ophthalmic-event-ticker :focus-visible { outline: 2px solid #f2cf86; outline-offset: 2px; }
+body:has(#library-modal.active) .ophthalmic-event-ticker { visibility: hidden; }
+@media (max-width: 760px) {
+    .ophthalmic-event-ticker { gap: .45rem; }
+    .pulse-ticker-label { display: none; }
+    .pulse-ticker-copy span { display: block; font-size: .65rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+}
+@media print { .ophthalmic-event-ticker { display: none; } }

@@ -7885,19 +7885,18 @@ generateBtn.addEventListener('click', async () => {
     }
 
     if (generationSource === 'web-llm') {
-        // Generate end-to-end without credentials or manual JSON. A compact
-        // Hugging Face model enriches the result when the device can run it;
-        // the evidence-first builder guarantees a complete fallback.
+        const medicalRequested = Boolean(document.getElementById('hf-med-file').files[0] || document.getElementById('hf-med-token').value.trim());
         setLoading(true);
         try {
             const hfData = await generateInfographicWithHuggingFace(combinedInput);
             showGeneratedInfographic(hfData, true);
         } catch (hfError) {
-            if (document.getElementById('hf-med-file').files[0] || document.getElementById('hf-med-token').value.trim()) {
-                const message = hfError.message === 'Choose medgemma-2-e4b-it.litertlm for the browser.' ? hfError.message : 'MedGemma could not finish. Check WebGPU support, model access and available memory, or clear the file and token for compact mode.';
+            if (medicalRequested) {
+                const message = hfError instanceof RangeError ? hfError.message : 'MedGemma could not finish. Check WebGPU support, model access and available memory, or clear the file and token for compact mode.';
                 setHFAutoModelStatus({ state: 'error', message, icon: 'error' });
                 showToast(message, 'error');
                 document.querySelector('.engine-drawer').open = true;
+                outputContainer.innerHTML = `<div class="error-container" role="alert"><h3>MedGemma generation stopped</h3><p>${escapeHtml(message)}</p></div>`;
                 return;
             }
             console.error('Compact generation error:', hfError);
@@ -8528,7 +8527,7 @@ async function generateMedGemmaPoster(topic, model, loadRuntime = () => import('
 async function generateInfographicWithHuggingFace(topic) {
     const file = document.getElementById('hf-med-file').files[0];
     const token = document.getElementById('hf-med-token').value.trim();
-    if (file && file.name !== 'medgemma-2-e4b-it.litertlm') throw new Error('Choose medgemma-2-e4b-it.litertlm for the browser.');
+    if (file && file.name !== 'medgemma-2-e4b-it.litertlm') throw new RangeError('Choose medgemma-2-e4b-it.litertlm for the browser.');
     if (file || token) {
         return generateMedGemmaPoster(topic, file || { url: 'hf://' + MEDGEMMA_REPO + '/medgemma-2-e4b-it.litertlm', accessToken: token });
     }
@@ -13606,6 +13605,7 @@ let clinicalImages = [];
 const WEB_CLINICAL_IMAGE_LIMIT = 6;
 const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 9;
 const pendingPhotoRestores = new WeakMap();
+const failedPhotoUrls = new Set();
 
 function refreshPosterPhotos(data) {
     if (currentInfographicData !== data) return;
@@ -14578,10 +14578,14 @@ function getSectionWebClinicalImages(data, sectionIndex) {
 
 outputContainer.addEventListener('error', event => {
     const image = event.target;
-    if (!(image instanceof HTMLImageElement) || !image.dataset.photoFallback) return;
+    if (!(image instanceof HTMLImageElement) || !image.closest('.section-clinical-photo')) return;
     const fallback = image.dataset.photoFallback;
     delete image.dataset.photoFallback;
-    if (fallback !== image.src) image.src = fallback;
+    if (fallback && fallback !== image.src) {
+        image.src = fallback;
+    } else {
+        failedPhotoUrls.add(image.dataset.photoOriginal || image.src);
+    }
 }, true);
 
 function renderSectionClinicalPhotos(data, sectionIndex) {
@@ -14596,7 +14600,7 @@ function renderSectionClinicalPhotos(data, sectionIndex) {
             const licenseLabel = escapeHtml(image.license || 'Licence details');
             return `<figure class="section-clinical-photo">
                 <a href="${escapeHtml(image.sourceUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open image source">
-                    <img src="${escapeHtml(image.dataUrl)}" alt="${escapeHtml(image.alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-photo-fallback="${escapeHtml(normalizeCitationUrl(image.fallbackUrl) || '')}">
+                    <img src="${escapeHtml(image.dataUrl)}" alt="${escapeHtml(image.alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-photo-original="${escapeHtml(image.dataUrl)}" data-photo-fallback="${escapeHtml(normalizeCitationUrl(image.fallbackUrl) || '')}">
                 </a>
                 <figcaption><span>${escapeHtml(image.alt)}</span><small><a href="${escapeHtml(image.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(image.source || 'View source')}</a>${modalities}${creator}${image.licenseUrl ? ` · <a href="${escapeHtml(image.licenseUrl)}" target="_blank" rel="noopener noreferrer">${licenseLabel}</a>` : ` · ${licenseLabel}`}</small></figcaption>
             </figure>`;
@@ -14745,7 +14749,7 @@ async function findMissingPosterPhotos(data, onProgress) {
         sectionIndex,
         visualContext: getClinicalSectionVisualContext(section, baseTopic)
     }))
-        .filter(({ sectionIndex }) => !getSectionWebClinicalImages(data, sectionIndex).length);
+        .filter(({ sectionIndex }) => !getSectionWebClinicalImages(data, sectionIndex).some(image => !failedPhotoUrls.has(image.dataUrl)));
     let broaderSearch;
     const broaderCandidates = () => broaderSearch ||= searchFlexibleClinicalImages(baseTopic, 18).catch(() => []);
     const newImages = [];
@@ -14758,7 +14762,7 @@ async function findMissingPosterPhotos(data, onProgress) {
             const sectionCore = modality || getClinicalImageTopicTokens(section?.title).slice(0, 2).join(' ');
             const query = [topicCore || baseTopic, sectionCore].filter(Boolean).join(' ');
             const suitable = candidate => !known.has(candidate.id) && !known.has(candidate.sourceUrl)
-                && !known.has(candidate.dataUrl) && isRelevantOphthalmicImage(candidate, baseTopic)
+                && !known.has(candidate.dataUrl) && !failedPhotoUrls.has(candidate.dataUrl) && isRelevantOphthalmicImage(candidate, baseTopic)
                 && isFlexibleImageSuitableForSection(candidate, section?.title, visualContext);
             try {
                 let image = (await searchCreditedClinicalImages(query, 12)).find(suitable);
@@ -14789,7 +14793,10 @@ async function findMissingPosterPhotos(data, onProgress) {
     if (!data.webPhotoConsent) return [];
     data.webPhotoSourcePipelineVersion = WEB_PHOTO_SOURCE_PIPELINE_VERSION;
     if (newImages.length || prunedImageCount || sourcePipelineUpgradeNeeded) {
-        data.clinicalImages = [...(data.clinicalImages || []), ...newImages];
+        const replaced = new Set(newImages.map(image => image.sectionIndex));
+        const retained = (data.clinicalImages || []).filter(image => !image.webSource
+            || !failedPhotoUrls.has(image.dataUrl) || !replaced.has(Number(image.sectionIndex)));
+        data.clinicalImages = [...retained, ...newImages];
         await saveClinicalImagesToIDB(data.title, data.clinicalImages);
         await persistInfographicEnhancementsLocally(data);
         refreshPosterPhotos(data);
@@ -16528,7 +16535,7 @@ function _renderSlideIntoElement(el, slide) {
                     ${escapeHtml(slide.title)}
                 </h3>
                 <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;overflow:hidden;">
-                    <img src="${single.dataUrl}" alt="${escapeHtml(single.alt)}" style="max-width:100%;max-height:calc(100% - 54px);object-fit:contain;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,0.12);" crossorigin="anonymous">
+                    <img src="${single.dataUrl}" alt="${escapeHtml(single.alt)}" style="max-width:100%;max-height:calc(100% - 54px);object-fit:contain;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,0.12);" referrerpolicy="no-referrer">
                     <div class="slide-image-credit">${escapeHtml([single.source, single.attribution, single.license].filter(Boolean).join(' · ') || single.alt || '')}</div>
                 </div>
             `;
@@ -16542,7 +16549,7 @@ function _renderSlideIntoElement(el, slide) {
                 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1rem;width:100%;overflow:auto;">
                     ${imgs.map(img => `
                         <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#fff;">
-                            <img src="${img.dataUrl}" alt="${escapeHtml(img.alt)}" style="width:100%;height:220px;object-fit:cover;display:block;" crossorigin="anonymous">
+                            <img src="${img.dataUrl}" alt="${escapeHtml(img.alt)}" style="width:100%;height:220px;object-fit:cover;display:block;" referrerpolicy="no-referrer">
                             <div style="padding:8px 10px;font-size:0.95rem;color:#475569;background:#f8fafc;border-top:1px solid #e2e8f0;">${escapeHtml(img.alt)}${img.source ? `<br><small>${escapeHtml([img.source, img.license].filter(Boolean).join(' · '))}</small>` : ''}</div>
                         </div>
                     `).join('')}

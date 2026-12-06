@@ -6796,3 +6796,7 @@ textarea:focus {
 @media (max-width: 768px) {
     body:has(#sidebar:not(.collapsed)) .ophthalmic-event-ticker { visibility: hidden; }
 }
+body:has(.modal-overlay.active) .music-player { visibility: hidden; }
+@media (max-width: 1080px) {
+    .music-player { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+}

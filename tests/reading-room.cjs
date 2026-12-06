@@ -7,6 +7,7 @@ async function checkGenerationAndPhotos(browser) {
     const context = await browser.newContext({serviceWorkers: 'block'});
     try {
         const page = await context.newPage();
+        page.on('pageerror', error => console.error('Generation page error:', error.message));
         await page.addInitScript(() => {
             if (!navigator.gpu) Object.defineProperty(navigator, 'gpu', { value: {} });
         });
@@ -28,6 +29,10 @@ async function checkGenerationAndPhotos(browser) {
                 mime:'image/jpeg', width:900, height:640, extmetadata:{
                     Artist:{value:'Teaching collection'}, LicenseShortName:{value:'CC BY 4.0'},
                     ImageDescription:{value:'Slit lamp photograph of cataract during clinical eye examination.'}}}]};
+        await page.route('https://media.example.org/thumb.jpg', route => route.fulfill({status:404, body:''}));
+        await page.route('https://media.example.org/image.jpg', route => route.fulfill({
+            contentType:'image/png', body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64')
+        }));
         await page.route('https://commons.wikimedia.org/w/api.php?**', route => route.fulfill({json:{query:{pages:{1:record}}}}));
         await page.goto('http://localhost:4173/ophthalmology/index.html');
         await page.locator('#desk-create').click();
@@ -39,6 +44,9 @@ async function checkGenerationAndPhotos(browser) {
         await page.getByText('MedGemma 2 E4B · on device', {exact:true}).waitFor();
         const photo = page.locator('.section-clinical-photo');
         await photo.first().waitFor();
+        await photo.first().scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => document.querySelector('.section-clinical-photo img')?.naturalWidth > 0);
+        assert.match(await photo.locator('img').getAttribute('src'), /image.jpg$/);
         assert.match(await photo.first().innerText(), /Teaching collection/);
         await page.locator('#web-photo-retry-btn').click();
         await page.waitForFunction(() => !document.getElementById('web-photo-retry-btn').disabled);

@@ -13,6 +13,7 @@
         feed: null,
         daily: null,
         tickerIndex: 0,
+        tickerPaused: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
         tickerTimer: null,
         refreshTimer: null,
         lastFocus: null
@@ -51,11 +52,12 @@
         ticker.id = 'ophthalmic-event-ticker';
         ticker.setAttribute('aria-label', 'Upcoming ophthalmology events');
         ticker.innerHTML = `
-            <div class="pulse-ticker-label"><span class="material-symbols-rounded">calendar_month</span><span>Congress live</span></div>
+            <div class="pulse-ticker-label"><span class="material-symbols-rounded">calendar_month</span><span>Congress diary</span></div>
             <a class="pulse-ticker-link" id="pulse-ticker-link" href="#" target="_blank" rel="noopener noreferrer">
                 <div class="pulse-ticker-copy"><strong>Loading verified ophthalmology events…</strong></div>
             </a>
-            <button class="pulse-ticker-open" id="pulse-ticker-open" type="button"><span class="material-symbols-rounded">arrow_upward</span><span>View all</span></button>`;
+            <button id="pulse-ticker-pause" class="pulse-ticker-control" type="button" aria-label="Pause event rotation"><span class="material-symbols-rounded">pause</span></button>
+            <button class="pulse-ticker-open" aria-label="View all events" id="pulse-ticker-open" type="button"><span class="material-symbols-rounded">arrow_upward</span><span>View all</span></button>`;
         document.body.appendChild(ticker);
 
         const overlay = document.createElement('div');
@@ -122,24 +124,31 @@
         const link = document.getElementById('pulse-ticker-link');
         if (!link) return;
         const events = getUpcomingEvents();
+        const toggle = document.getElementById('pulse-ticker-pause');
+        toggle.hidden = events.length < 2;
+        toggle.setAttribute('aria-label', state.tickerPaused ? 'Resume event rotation' : 'Pause event rotation');
+        toggle.firstElementChild.textContent = state.tickerPaused ? 'play_arrow' : 'pause';
         if (!events.length) {
-            link.href = '#';
+            link.removeAttribute('href');
             link.removeAttribute('target');
             link.innerHTML = '<div class="pulse-ticker-copy"><strong>No verified upcoming event is currently listed</strong><span>Open Pulse to refresh</span></div>';
             return;
         }
         const event = events[state.tickerIndex % events.length];
         const remaining = daysUntil(event.startDate);
-        const countdown = remaining === 0 ? 'Starts today' : remaining === 1 ? 'Starts tomorrow' : `${remaining} days`;
+        const countdown = remaining === null ? 'Date pending' : remaining < 0 ? 'In progress' : remaining === 0 ? 'Starts today' : remaining === 1 ? 'Starts tomorrow' : `In ${remaining} days`;
         link.href = safeExternalUrl(event.url);
         link.target = '_blank';
-        link.innerHTML = `<div class="pulse-ticker-copy"><strong>${escapeHtml(event.title)}</strong><span>${escapeHtml(countdown)} · ${escapeHtml(event.location || 'Online')}</span></div>`;
+        const { day, month } = formatEventDate(event);
+        link.innerHTML = `<span class="ticker-date"><b>${day}</b>${month}</span><div class="pulse-ticker-copy"><strong>${escapeHtml(event.title)}</strong><span>${escapeHtml(countdown)} · ${escapeHtml(event.location || 'Online')}</span></div>`;
     }
 
     function startTicker() {
         clearInterval(state.tickerTimer);
         renderTicker();
+        if (state.tickerPaused || getUpcomingEvents().length < 2) return;
         state.tickerTimer = window.setInterval(() => {
+            if (document.hidden || document.getElementById('ophthalmic-event-ticker').contains(document.activeElement)) return;
             state.tickerIndex += 1;
             renderTicker();
         }, TICKER_INTERVAL_MS);
@@ -159,7 +168,7 @@
                 ${events.length ? events.map(event => {
                     const date = formatEventDate(event);
                     const remaining = daysUntil(event.startDate);
-                    const countdown = remaining === 0 ? 'Today' : remaining === 1 ? 'Tomorrow' : `${remaining} days away`;
+                    const countdown = remaining === null ? 'Date pending' : remaining < 0 ? 'In progress' : remaining === 0 ? 'Today' : remaining === 1 ? 'Tomorrow' : `${remaining} days away`;
                     return `<a class="pulse-event-card" href="${escapeHtml(safeExternalUrl(event.url))}" target="_blank" rel="noopener noreferrer">
                         <div class="pulse-event-date"><strong>${date.day}</strong><span>${date.month}</span></div>
                         <div class="pulse-event-copy"><h4>${escapeHtml(event.title)}</h4><p>${escapeHtml(date.range)} · ${escapeHtml(event.location || 'Online')}</p><div class="pulse-card-meta"><span>${escapeHtml(event.specialty || 'General')}</span><span>${escapeHtml(countdown)}</span><span>Official site ↗</span></div></div>
@@ -429,6 +438,10 @@
     function wireInteractions() {
         document.getElementById('ophthalmic-pulse-btn')?.addEventListener('click', () => openDialog('events'));
         document.getElementById('desk-radar')?.addEventListener('click', () => openDialog('daily'));
+        document.getElementById('pulse-ticker-pause').addEventListener('click', () => {
+            state.tickerPaused = !state.tickerPaused;
+            startTicker();
+        });
         document.getElementById('pulse-ticker-open')?.addEventListener('click', () => openDialog('events'));
         document.getElementById('pulse-close-button')?.addEventListener('click', closeDialog);
         const overlay = document.getElementById('ophthalmic-pulse-overlay');

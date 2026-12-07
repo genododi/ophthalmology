@@ -7,9 +7,7 @@
  *
  * Environment overrides:
  *   PORT / OPHTHALMIC_HTTP_PORT   HTTP port (default 3000)
- *   HOST      HTTP bind address      (default 127.0.0.1 — local only; 0.0.0.0 when
- *             OPHTHALMIC_UPLOAD_TOKEN is set, i.e. running as a remote daily-upload server)
- *   OPHTHALMIC_UPLOAD_TOKEN  bearer token required for remote POST /api/daily-infographic
+ *   HOST      HTTP bind address (default 127.0.0.1)
  *   FTP_PORT  FTP port               (default 2121)
  *   FTP_USER  FTP username           (default "ophthalmics")
  *   FTP_PASS  FTP password           (default: random per run, printed on start)
@@ -27,7 +25,7 @@ const crypto = require('crypto');
 // ---------------------------------------------------------------------------
 const ROOT_DIR = __dirname;
 const HTTP_PORT = Math.max(1, Math.min(65535, Number(process.env.PORT || process.env.OPHTHALMIC_HTTP_PORT) || 3000));
-const HTTP_HOST = process.env.HOST || (String(process.env.OPHTHALMIC_UPLOAD_TOKEN || '').trim() ? '0.0.0.0' : '127.0.0.1');
+const HTTP_HOST = process.env.HOST || '127.0.0.1';
 const FTP_PORT = Number(process.env.FTP_PORT) || 2121;
 const FTP_USER = process.env.FTP_USER || 'ophthalmics';
 const FTP_PASS = process.env.FTP_PASS || crypto.randomBytes(6).toString('base64url');
@@ -188,6 +186,7 @@ function exportLibraryToFiles(libraryData) {
 
     for (const item of items) {
         if (!item || typeof item !== 'object') continue;
+        if (/^daily_\d{8}$/.test(item.id) && /^Ophthalmology Evidence Radar\b/i.test(item.title || item.data?.title || '')) continue;
         const id = safeId(item.id) || String(Date.now());
         const safeTitle = (item.title || 'untitled').replace(/[^a-zA-Z0-9]/g, '_').substring(0, 50);
         const filename = `${id}_${safeTitle}.json`;
@@ -237,16 +236,12 @@ function deleteLibraryItems(ids) {
 }
 
 // ---------------------------------------------------------------------------
-// Europe PMC proxy & daily infographic publishing
+// Europe PMC proxy
 // ---------------------------------------------------------------------------
-const DAILY_DIR = path.join(ROOT_DIR, 'daily');
-const DAILY_ARCHIVE_DIR = path.join(DAILY_DIR, 'archive');
-const DAILY_LATEST_PATH = path.join(DAILY_DIR, 'latest.json');
-const DAILY_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 const EUROPE_PMC_API_ORIGIN = 'https://www.ebi.ac.uk';
 const EUROPE_PMC_PROXY_TIMEOUT_MS = 12000;
 const EUROPE_PMC_PROXY_MAX_BYTES = 48 * 1024 * 1024;
-fs.mkdirSync(DAILY_ARCHIVE_DIR, { recursive: true });
+
 
 function buildEuropePmcUpstreamUrl(requestUrl) {
     const resource = requestUrl.searchParams.get('resource');
@@ -347,87 +342,6 @@ function proxyEuropePmcResource(requestUrl, res) {
         upstreamRequest.setTimeout(EUROPE_PMC_PROXY_TIMEOUT_MS, () => upstreamRequest.destroy(new Error('Europe PMC timeout')));
         upstreamRequest.on('error', () => unavailable('network-error'));
     });
-}
-
-function constantTimeTokenMatches(candidate, expected) {
-    const left = Buffer.from(String(candidate || ''), 'utf8');
-    const right = Buffer.from(String(expected || ''), 'utf8');
-    return left.length === right.length && left.length > 0 && crypto.timingSafeEqual(left, right);
-}
-
-function isAuthorizedDailyUpload(req) {
-    const configuredToken = String(process.env.OPHTHALMIC_UPLOAD_TOKEN || '').trim();
-    if (!configuredToken) return isLoopbackAddress(req.socket?.remoteAddress);
-    const header = String(req.headers.authorization || '');
-    const suppliedToken = header.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || '';
-    return constantTimeTokenMatches(suppliedToken, configuredToken);
-}
-
-function readJsonRequest(req, maxBytes = DAILY_UPLOAD_MAX_BYTES) {
-    return new Promise((resolve, reject) => {
-        const chunks = [];
-        let total = 0;
-        let finished = false;
-        const fail = error => {
-            if (finished) return;
-            finished = true;
-            reject(error);
-        };
-        req.on('data', chunk => {
-            if (finished) return;
-            total += chunk.length;
-            if (total > maxBytes) {
-                fail(Object.assign(new Error('Request body is too large'), { statusCode: 413 }));
-                req.destroy();
-                return;
-            }
-            chunks.push(chunk);
-        });
-        req.on('end', () => {
-            if (finished) return;
-            finished = true;
-            try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-            catch { reject(Object.assign(new Error('Invalid JSON body'), { statusCode: 400 })); }
-        });
-        req.on('error', fail);
-    });
-}
-
-function validateDailyInfographicItem(payload) {
-    const item = payload?.data?.sections ? payload : null;
-    if (!item || typeof item !== 'object') throw Object.assign(new Error('Expected a library item with infographic data'), { statusCode: 400 });
-    if (!String(item.id || '').startsWith('daily_')) throw Object.assign(new Error('Daily infographic id must start with daily_'), { statusCode: 400 });
-    if (!String(item.title || '').trim() || !String(item.data?.title || '').trim()) throw Object.assign(new Error('Daily infographic title is required'), { statusCode: 400 });
-    if (!Array.isArray(item.data.sections) || item.data.sections.length < 3 || item.data.sections.length > 30) {
-        throw Object.assign(new Error('Daily infographic must contain 3 to 30 sections'), { statusCode: 400 });
-    }
-    item.data.sections.forEach((section, index) => {
-        if (!String(section?.title || '').trim() || section?.content == null) {
-            throw Object.assign(new Error(`Daily infographic section ${index + 1} is incomplete`), { statusCode: 400 });
-        }
-        const references = Array.isArray(section.references) ? section.references : [];
-        if (!references.length || references.some(reference => !String(reference?.citation || '').trim() || !/^https?:\/\//i.test(String(reference?.url || '')))) {
-            throw Object.assign(new Error(`Daily infographic section ${index + 1} requires valid evidence links`), { statusCode: 400 });
-        }
-    });
-    return item;
-}
-
-function writeJsonAtomic(targetPath, value) {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    const tempPath = `${targetPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tempPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o644 });
-    fs.renameSync(tempPath, targetPath);
-}
-
-function publishDailyInfographic(item) {
-    const date = new Date(item.date || item.data?.generatedAt || Date.now());
-    if (Number.isNaN(date.getTime())) throw Object.assign(new Error('Daily infographic date is invalid'), { statusCode: 400 });
-    const day = date.toISOString().slice(0, 10);
-    writeJsonAtomic(DAILY_LATEST_PATH, item);
-    writeJsonAtomic(path.join(DAILY_ARCHIVE_DIR, `${day}.json`), item);
-    exportLibraryToFiles(JSON.stringify(item));
-    return { id: item.id, day, latest: '/daily/latest.json' };
 }
 
 // ---------------------------------------------------------------------------
@@ -607,33 +521,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/daily-infographic') {
-        if (req.method === 'GET') {
-            try {
-                const content = fs.readFileSync(DAILY_LATEST_PATH);
-                res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
-                res.end(content);
-            } catch (error) {
-                sendJSON(res, error.code === 'ENOENT' ? 404 : 500, { success: false, error: error.code === 'ENOENT' ? 'No daily infographic has been published yet' : 'Could not read the daily infographic' });
-            }
-            return;
-        }
-        if (req.method !== 'POST') {
-            res.setHeader('Allow', 'GET, POST');
-            return sendJSON(res, 405, { success: false, error: 'Method not allowed' });
-        }
-        if (!isTrustedOrigin(origin) || !isAuthorizedDailyUpload(req)) {
-            return sendJSON(res, 401, { success: false, error: 'Daily upload authorization failed' });
-        }
-        try {
-            const item = validateDailyInfographicItem(await readJsonRequest(req));
-            return sendJSON(res, 201, { success: true, ...publishDailyInfographic(item) });
-        } catch (error) {
-            console.error('Daily infographic upload failed:', error.message);
-            if (!res.destroyed && !res.writableEnded) {
-                sendJSON(res, Number(error.statusCode) || 500, { success: false, error: error.message || 'Daily upload failed' });
-            }
-            return;
-        }
+        return sendJSON(res, 410, { success: false, error: 'Daily infographic publication has ended' });
     }
 
     // Normalise "/foo/api/library/list" style relative calls to the API root.

@@ -1,5 +1,5 @@
-// The website reads from its deployment. Bundled apps can refresh the two
-// public feeds and retain the last dated edition when the device is offline.
+// The website reads from its deployment. Bundled apps can refresh the
+// public feed and retain the last dated edition when the device is offline.
 const OphthalmicPublications = (() => {
     const current = new Map();
     const publishedSite = 'https://genododi.github.io/ophthalmology/';
@@ -7,11 +7,10 @@ const OphthalmicPublications = (() => {
         return Boolean(window.OphthalmicPortable || window.Capacitor?.isNativePlatform?.());
     }
     function dated(path, data) {
-        if (path === 'daily/latest.json') return /^daily_\d{8}$/.test(data?.id) && data.data?.sections?.length ? data.id : '';
         return data?.generatedAt || data?.updatedAt || '';
     }
     async function read(path) {
-        if (!['daily/latest.json','feeds/ophthalmic-pulse.json'].includes(path)) throw Error('Unknown publication');
+        if (path !== 'feeds/ophthalmic-pulse.json') throw Error('Unknown publication');
         const bundled = isBundled();
         const key = 'ophthalmic-publication:' + path;
         if (bundled) {

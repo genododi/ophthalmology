@@ -1,7 +1,46 @@
 // Runs against a clean deployment mounted under a project path.
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
-const edition = require('../daily/latest.json');
+const edition = require('../library-index.json').find(item => item.data?.sections?.some(section => section.references?.some(ref => ref.url)));
+
+async function checkQwen(browser) {
+    const context = await browser.newContext({serviceWorkers:'block'});
+    try {
+        const page = await context.newPage();
+        const poster = {title:'Qwen fixture poster', summary:'Teaching fixture', sections:[
+            {title:'Source', type:'plain_text', content:'Fixture text', references:[
+                {citation:'Source fixture', url:'https://example.org/study'}]}
+        ]};
+        const question = {question:'Which paper is cited?', answer:'Source fixture', topic:'Teaching'};
+        let requests = 0;
+        await page.route('https://openrouter.ai/api/v1/chat/completions', route => {
+            const request = route.request();
+            assert.equal(request.headers().authorization, 'Bearer fixture');
+            const body = request.postDataJSON();
+            assert.equal(body.model, 'qwen/qwen4-35b-a3b');
+            assert.match(JSON.stringify(body.messages), /Source fixture/);
+            requests++;
+            const content = JSON.stringify(body.response_format ? poster : [question]);
+            return route.fulfill({json:{choices:[{message:{content}}]}});
+        });
+        await page.goto('http://localhost:4173/ophthalmology/index.html');
+        await page.locator('#desk-create').click();
+        await page.locator('#topic-input').fill('Source fixture');
+        await page.locator('#generate-btn').click();
+        await page.locator('#qwen-api-key').fill('fixture');
+        await page.locator('#generate-btn').click();
+        await page.getByText('Qwen fixture poster', {exact:true}).first().waitFor();
+        await page.goto('http://localhost:4173/ophthalmology/qa-generator.html');
+        assert.equal(await page.locator('#qa-provider').inputValue(), 'qwen');
+        await page.locator('#api-key').fill('fixture');
+        await page.locator('#file-input').setInputFiles({name:'source.txt', mimeType:'text/plain', buffer:Buffer.from('Source fixture')});
+        await page.locator('#generate-btn').click();
+        await page.getByText(question.question, {exact:false}).first().waitFor();
+        assert.equal(requests, 2);
+        await page.locator('#qa-provider').selectOption('gemini');
+        assert.equal(await page.locator('#api-key').inputValue(), '');
+    } finally { await context.close(); }
+}
 
 async function checkGenerationAndPhotos(browser) {
     const context = await browser.newContext({serviceWorkers: 'block'});
@@ -39,6 +78,8 @@ async function checkGenerationAndPhotos(browser) {
         await page.locator('#topic-input').fill('Cataract');
         await page.locator('#compose-photos').check();
         await page.locator('.engine-drawer summary').click();
+        assert.equal(await page.locator('input[value="qwen"]').isChecked(), true);
+        await page.locator('input[value="web-llm"]').check();
         await page.locator('#hf-med-token').fill('test-only');
         await page.locator('#generate-btn').click();
         await page.getByText('MedGemma 2 E4B · on device', {exact:true}).waitFor();
@@ -64,6 +105,7 @@ async function checkGenerationAndPhotos(browser) {
 (async () => {
     const browser = await chromium.launch({args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']});
     try {
+        await checkQwen(browser);
         await checkGenerationAndPhotos(browser);
         for (const width of [1280, 390]) {
             const context = await browser.newContext({viewport:{width,height:900}});
@@ -71,7 +113,7 @@ async function checkGenerationAndPhotos(browser) {
             page.on('pageerror', error => console.error('Browser error:', error.message));
             await page.goto('http://localhost:4173/ophthalmology/index.html');
             await page.locator('#desk-date').filter({hasText:/\d/}).waitFor();
-            await page.locator('#desk-radar').click();
+            await page.locator('#desk-research').click();
             const journal = page.locator('.journal-club');
             await journal.waitFor();
             assert.match(await journal.locator('a').first().getAttribute('href'), /^https:\/\//);
@@ -81,6 +123,7 @@ async function checkGenerationAndPhotos(browser) {
             await page.getByText('Manage library', {exact:true}).click();
             await page.locator('#auto-chapter-btn').waitFor();
             await page.getByText('Manage library', {exact:true}).click();
+            assert.equal(await page.locator('.btn-load[data-id^="daily_"]').count(), 0);
             const open = page.locator('.btn-load[data-id="' + edition.id + '"]');
             await open.click();
             const heading = page.locator('#output-container .poster-title');
@@ -94,7 +137,7 @@ async function checkGenerationAndPhotos(browser) {
             await page.locator('#library-btn-empty').click();
             await open.click();
             await page.locator('#output-container .section-references a').first().waitFor();
-            console.log('Online and offline Radar verified at', width, 'px');
+            console.log('Online research and offline Library verified at', width, 'px');
             await context.close();
         }
     } finally { await browser.close(); }

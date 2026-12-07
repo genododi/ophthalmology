@@ -392,7 +392,7 @@ function initTopicDefault() {
 
 function getSelectedGenerationSource() {
     const checked = document.querySelector('input[name="generation-source"]:checked');
-    return checked ? checked.value : 'web-llm';
+    return checked ? checked.value : 'qwen';
 }
 
 function setGenerationGroupState(group, disabled) {
@@ -406,13 +406,16 @@ function setGenerationGroupState(group, disabled) {
 
 function updateGenerationSourceUI() {
     const source = getSelectedGenerationSource();
+    setGenerationGroupState(document.getElementById('qwen-key-group'), source !== 'qwen');
     setGenerationGroupState(geminiKeyGroup, source !== 'gemini');
     setGenerationGroupState(openaiKeyGroup, source !== 'openai');
     setGenerationGroupState(hfAutoGroup, source !== 'web-llm');
     if (geminiModelGroup) geminiModelGroup.hidden = source !== 'gemini';
 
     if (!generationSourceHint) return;
-    if (source === 'web-llm') {
+    if (source === 'qwen') {
+        generationSourceHint.textContent = 'Send this topic and uploaded source text to Qwen 4 through OpenRouter.';
+    } else if (source === 'web-llm') {
         generationSourceHint.textContent = 'MedGemma 2 E4B runs locally with WebGPU. Compact mode is available without credentials.';
     } else if (source === 'gemini') {
         generationSourceHint.textContent = 'Use a browser-side Gemini API key for direct in-app generation.';
@@ -526,8 +529,8 @@ function initHuggingFaceAutoModel() {
 
 function initGenerationSourceSelector() {
     const preferred = localStorage.getItem('ophthalmic-generation-source');
-    const choice = ['gemini','openai','web-llm'].includes(preferred) ? preferred
-        : (getGeminiApiKeyRotation().length ? 'gemini' : 'web-llm');
+    const choice = ['qwen','gemini','openai','web-llm'].includes(preferred) ? preferred
+        : 'qwen';
     const selected = document.querySelector(`input[name="generation-source"][value="${choice}"]`);
     if (selected) selected.checked = true;
     document.querySelectorAll('input[name="generation-source"]').forEach(input => {
@@ -1908,7 +1911,12 @@ function openLibraryIDB() {
     });
 }
 
+function keepLibraryItem(item) {
+    return !(/^daily_\d{8}$/.test(item?.id) && /^Ophthalmology Evidence Radar\b/i.test(item.title || item.data?.title || ''));
+}
+
 async function saveLibraryToIDB(library) {
+    if (library.some(item => !keepLibraryItem(item))) library = library.filter(keepLibraryItem);
     healSavedInfographicLibrary(library);
     _libraryCache = library;
     updateTodayInfographicBadge(library);
@@ -1938,9 +1946,10 @@ async function loadLibraryFromIDB() {
         const result = await new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = rej; });
         db.close();
         if (result && result.data) {
-            _libraryCache = result.data;
+            _libraryCache = result.data.filter(keepLibraryItem);
+            if (_libraryCache.length !== result.data.length) await saveLibraryToIDB(_libraryCache);
             try { localStorage.removeItem(LIBRARY_KEY); } catch(e) {}
-            return result.data;
+            return _libraryCache;
         }
     } catch (err) {
         console.error('Failed to load library from IndexedDB:', err);
@@ -2148,20 +2157,6 @@ async function fetchLibraryFromStatic() {
         console.log('Could not fetch static library index:', err.message);
         return [];
     }
-}
-
-async function refreshPublishedRadar() {
-    const edition = await OphthalmicPublications.load('daily/latest.json');
-    if (!/^daily_\d{8}$/.test(edition?.id) || !edition.data?.sections?.length) return;
-    const library = getLibraryCache();
-    const saved = library.find(item => String(item.id) === edition.id);
-    if (saved && (saved.date >= edition.date && saved.data?.sections?.length)) return;
-    const removed = JSON.parse(localStorage.getItem('ophthalmic_user_deleted_items') || '[]');
-    if (removed.includes(edition.id)) return;
-    if (saved) Object.assign(saved, edition);
-    else library.unshift(edition);
-    await saveLibraryToIDB(library);
-    window.dispatchEvent(new Event('radar:updated'));
 }
 
 function getChapters() {
@@ -3052,9 +3047,6 @@ function setupKnowledgeBase() {
     const saveBtn = document.getElementById('save-btn');
     const libraryBtn = document.getElementById('library-btn');
     const libraryBtnEmpty = document.getElementById('library-btn-empty');
-    window.addEventListener('radar:updated', () => {
-        if (modal.classList.contains('active')) renderLibraryList();
-    });
     document.getElementById('desk-create')?.addEventListener('click', () => {
         const sidebar = document.getElementById('sidebar');
         if (sidebar.classList.contains('collapsed')) document.getElementById('sidebar-toggle')?.click();
@@ -6952,7 +6944,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     initHuggingFaceAutoModel();
     initTopicDefault();
     await initLibraryCache();
-    refreshPublishedRadar().catch(error => console.info('Using the saved Radar edition.', error.message));
     // Permanently repair older saved records once, so their next render,
     // presentation, and export all use reliable symbols and clean text.
     const initialLibrary = getLibraryCache();
@@ -7858,6 +7849,14 @@ generateBtn.addEventListener('click', async () => {
     const generationSource = getSelectedGenerationSource();
     const topic = topicInput.value.trim();
 
+    const qwenKey = document.getElementById('qwen-api-key');
+    if (generationSource === 'qwen' && !qwenKey.value.trim()) {
+        qwenKey.closest('details').open = true;
+        qwenKey.focus();
+        showToast('Enter an OpenRouter key for Qwen 4, or choose another generation source.', 'warning');
+        return;
+    }
+
     if (generationSource === 'gemini' && !getGeminiApiKeyRotation().length) {
         alert('Please add a Gemini API key or switch Generation Source to Web LLM');
         return;
@@ -7926,9 +7925,11 @@ generateBtn.addEventListener('click', async () => {
 
     try {
         let data;
-        if (generationSource === 'openai') {
+        if (generationSource === 'qwen') {
+            data = await generateChatInfographic(qwenKey.value.trim(), combinedInput, 'qwen');
+        } else if (generationSource === 'openai') {
             try {
-                data = await generateInfographicDataOpenAI(openaiKey, combinedInput);
+                data = await generateChatInfographic(openaiKey, combinedInput, 'openai');
             } catch (openaiErr) {
                 console.warn('OpenAI generation failed:', openaiErr.message);
                 if (getGeminiApiKeyRotation().length) {
@@ -9249,8 +9250,7 @@ User Topic/Text: "${topic}"`;
     throw lastError || new Error("All models failed.");
 }
 
-async function generateInfographicDataOpenAI(apiKey, topic) {
-    const modelsToTry = await OphthalmicModels.candidates('openai', apiKey);
+async function generateChatInfographic(apiKey, topic, provider) {
     let lastError = null;
     const topicMode = isTopicMode(topic);
 
@@ -9306,6 +9306,23 @@ Design: Use "mindmap" for hierarchy, "red_flag" for contraindications, charts fo
 ${topicMode ? 'Include epidemiological data as charts. Include at least one mnemonic. Include investigation workup as process/table. Include management algorithm as process.' : 'Include ALL items from input.'}`;
 
 
+    const messages = [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: 'Create an ophthalmic infographic for the following topic/text:\n\n' + topic }
+    ];
+    async function parsePoster(text) {
+        const parsed = parseInfographicJsonResponse(text);
+        normalizeInfographicTables(parsed, { rejectIndexOnly: true });
+        parsed.generationPrompt = topic;
+        await ensureSectionCitations(parsed, topic);
+        return parsed;
+    }
+    if (provider === 'qwen') {
+        const poster = await parsePoster(await OphthalmicModels.qwenChat(apiKey, messages, 16000, true));
+        poster.generatedWith = 'Qwen 4 · OpenRouter';
+        return poster;
+    }
+    const modelsToTry = await OphthalmicModels.candidates('openai', apiKey);
     for (const modelName of modelsToTry) {
         try {
             console.log(`Attempting OpenAI generation with model: ${modelName}`);
@@ -9317,10 +9334,7 @@ ${topicMode ? 'Include epidemiological data as charts. Include at least one mnem
                 },
                 body: JSON.stringify({
                     model: modelName,
-                    messages: [
-                        { role: 'system', content: systemPrompt },
-                        { role: 'user', content: `Create an ophthalmic infographic for the following topic/text:\n\n${topic}` }
-                    ],
+                    messages,
                     max_completion_tokens: 16000,
                     response_format: { type: 'json_object' }
                 })
@@ -9341,11 +9355,7 @@ ${topicMode ? 'Include epidemiological data as charts. Include at least one mnem
             }
 
             const result = await response.json();
-            let text = result.choices?.[0]?.message?.content || '';
-            const parsed = parseInfographicJsonResponse(text);
-            normalizeInfographicTables(parsed, { rejectIndexOnly: true });
-            parsed.generationPrompt = topic;
-            await ensureSectionCitations(parsed, topic);
+            const parsed = await parsePoster(result.choices?.[0]?.message?.content || '');
             OphthalmicModels.success('openai', modelName);
             return parsed;
 
@@ -10966,6 +10976,14 @@ function disableStudioTools() {
    ======================================== */
 
 async function callGeminiForStudioTool(prompt, fallbackFn = null) {
+    if (getSelectedGenerationSource() === 'qwen') {
+        try {
+            return await OphthalmicModels.qwenChat(document.getElementById('qwen-api-key').value.trim(), [{role:'user', content:prompt}], 4096);
+        } catch (error) {
+            showToast(error.message, 'warning');
+            return fallbackFn ? fallbackFn() : null;
+        }
+    }
     // Prefer the key-pool record; fall back to any legacy #api-key input
     const poolRecord = getSelectedGeminiKeyRecord();
     const apiKey = poolRecord?.key?.trim() || document.getElementById('api-key')?.value?.trim() || '';

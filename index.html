@@ -107,7 +107,11 @@
                 <label>Generation Source</label>
                 <div class="source-selector" role="radiogroup" aria-label="Generation Source">
                     <label class="model-radio source-radio">
-                        <input type="radio" name="generation-source" value="web-llm" checked style="accent-color:#2563eb;">
+                        <input type="radio" name="generation-source" value="qwen" checked>
+                        Qwen 4
+                    </label>
+                    <label class="model-radio source-radio">
+                        <input type="radio" name="generation-source" value="web-llm" style="accent-color:#2563eb;">
                         <span class="material-symbols-rounded">biotech</span>
                         HF Med LLM
                     </label>
@@ -144,6 +148,12 @@
                 <small class="hint"><a href="https://huggingface.co/litert-community/medgemma-2-e4b-it-litert-lm" target="_blank" rel="noopener noreferrer">Get access to MedGemma 2</a>. The 4.69 GB download starts when you generate. Without a token or model file, the compact generator is used.</small>
             </div>
 
+            <div class="control-group" id="qwen-key-group">
+                <label for="qwen-api-key">OpenRouter API key</label>
+                <input type="password" id="qwen-api-key" autocomplete="off" spellcheck="false">
+                <small class="hint">Qwen 4 runs through OpenRouter. Your key stays in this tab.</small>
+            </div>
+
             <div class="control-group" id="gemini-key-group">
                 <label for="gemini-key-entry">Gemini API Key Pool</label>
                 <div class="input-wrapper gemini-key-entry-row">
@@ -178,7 +188,7 @@
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <div class="model-radio" aria-label="Automatic Gemini model selection">
                         <span class="material-symbols-rounded" style="font-size:1rem;">bolt</span>
-                        Automatic · latest available
+                        Latest Gemini Flash
                     </div>
                 </div>
                 <small class="hint">Uses the latest compatible model available to your key and retries with a fallback if needed.</small>
@@ -314,9 +324,9 @@
                     <div class="desk-actions"><button type="button" id="library-btn-empty">Browse library</button>
                         <button type="button" id="desk-create">Create an infographic</button></div>
                     <article class="desk-edition">
-                        <div><h3>Daily Evidence Radar</h3><time id="desk-date"></time></div>
+                        <div><h3>Recent ophthalmology papers</h3><time id="desk-date"></time></div>
                         <p id="desk-paper">Read the latest ophthalmology papers and their original sources.</p>
-                        <button type="button" id="desk-radar">Read the edition <span aria-hidden="true">→</span></button>
+                        <button type="button" id="desk-research">Browse papers <span aria-hidden="true">→</span></button>
                     </article>
                 </section>
                 <!-- Infographic content will be injected here -->

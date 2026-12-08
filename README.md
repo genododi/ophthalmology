@@ -30,7 +30,7 @@ Serves the same app and provides the local Gemini-key bootstrap from macOS Keych
 
 | Area | What you get |
 | --- | --- |
-| Generation | Keyless in-browser HF Med LLM, Gemini key pool with model failover and schema-constrained JSON, or OpenAI; topic mode or verbatim text mode; PDF/DOCX/TXT attachments; evidence links per section |
+| Generation | Qwen 4 via OpenRouter (default), keyless in-browser HF Med LLM, Gemini key pool with model failover and schema-constrained JSON, or OpenAI; topic mode or verbatim text mode; PDF/DOCX/TXT attachments; evidence links per section |
 | Knowledge Base | Chapters, auto-categorisation, search, bookmarks, read tracking, sort by date / name / chapter |
 | Studio tools | Audio and video overviews, mind map, reports, flashcards, quiz, slide deck (PPTX), Kanski pics, sticky notes |
 | Sharing | Community hub with moderation (`moderation.html`), Q&A generator (`qa-generator.html`) |
@@ -42,8 +42,7 @@ Serves the same app and provides the local Gemini-key bootstrap from macOS Keych
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` / `OPHTHALMIC_HTTP_PORT` | `3000` | HTTP port |
-| `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` automatically when `OPHTHALMIC_UPLOAD_TOKEN` is set) |
-| `OPHTHALMIC_UPLOAD_TOKEN` | unset | Bearer token for remote `POST /api/daily-infographic` (see `OPHTHALMIC_PULSE_SETUP.md`) |
+| HOST | 127.0.0.1 | HTTP bind address |
 | `FTP_PORT` | `2121` | FTP port |
 | `FTP_USER` | `ophthalmics` | FTP username |
 | `FTP_PASS` | random per run | FTP password (printed on start and shown in the FTP dialog on this machine) |
@@ -84,10 +83,10 @@ clinical judgement or published guidelines. Always verify AI-generated material 
 
 For a portable desktop copy, run `npm run build:portable` and copy the resulting `_site/Ophthalmic-Reading-Room` folder. Open `index.html` directly in your browser. The bundled catalogue and publications are available on the first offline launch.
 
-To install the hosted web app, open the deployed site once while online. In Safari on iPhone use **Share → Add to Home Screen**. In a desktop browser that supports web apps, use the install action in the address bar or browser menu. Open a Radar edition in **Browse library**. The app keeps saved editions and their citations available offline. Opening a publisher site or fetching new research requires a connection.
+To install the hosted web app, open the deployed site once while online. In Safari on iPhone use **Share → Add to Home Screen**. In a desktop browser that supports web apps, use the install action in the address bar or browser menu. Open an infographic in **Browse library**. The app keeps saved editions and their citations available offline. Opening a publisher site or fetching new research requires a connection.
 
-The mobile build includes the daily editions, Q&A, the public feed and the library. Run `npm run cap:sync` to update native projects from the current source. Android builds use the Java and Android SDK configured on the build machine.
+The mobile build includes Q&A, the public feed and the library. Run `npm run cap:sync` to update native projects from the current source. Android builds use the Java and Android SDK configured on the build machine.
 
 ### Automatic model selection
 
-Infographics, Studio tools and Q&A discover compatible models using the selected provider and account. The local engine uses compact ONNX instruction checkpoints supported by the browser pipeline. The daily Pages job can verify Gemini and OpenAI release defaults using optional repository secrets `GEMINI_API_KEY` and `OPENAI_API_KEY`. A successful release probe must return structured content and preserve the supplied source. If release credentials are absent, users can still discover available models with their own key.
+The default generation model is Qwen 4 through OpenRouter, using a key entered in the current tab. The Gemini option discovers the newest compatible stable Flash model and can use Google’s latest Flash alias when discovery is unavailable. The local engine uses compact ONNX instruction checkpoints supported by the browser pipeline. The daily Pages job can verify Gemini and OpenAI release defaults using optional repository secrets `GEMINI_API_KEY` and `OPENAI_API_KEY`. A successful release probe must return structured content and preserve the supplied source. If release credentials are absent, users can still discover available models with their own key.

@@ -122,20 +122,11 @@ test('FTP status reveals credentials only to this machine', async () => {
     assert.equal(status.password, 'test-pass'); // loopback request
 });
 
-test('daily infographic upload rejects other websites and invalid payloads', async () => {
-    const foreign = await fetch(`${base}/api/daily-infographic`, {
-        method: 'POST',
-        headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: 'daily_x' })
-    });
-    assert.equal(foreign.status, 401);
-
-    const invalid = await fetch(`${base}/api/daily-infographic`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: 'not-daily' })
-    });
-    assert.equal(invalid.status, 400);
+test('retired publication endpoint cannot accept new editions', async () => {
+    for (const method of ['POST', 'GET']) {
+        const response = await fetch(base + '/api/daily-infographic', {method});
+        assert.equal(response.status, 410);
+    }
 });
 
 test('Europe PMC proxy validates its parameters', async () => {

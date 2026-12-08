@@ -1,12 +1,29 @@
 // Shared by the infographic editor, Studio, Q&A and the release check.
 const OphthalmicModels = (() => {
+    const qwenModel = 'qwen/qwen4-35b-a3b';
+    async function qwenChat(key, messages, maxTokens, jsonObject = false) {
+        if (!key) throw new Error('Enter an OpenRouter API key to use Qwen 4.');
+        const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key},
+            body: JSON.stringify({
+                model: qwenModel, messages, max_tokens: maxTokens,
+                ...(jsonObject ? {response_format: {type: 'json_object'}} : {})
+            })
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.error) throw new Error(payload.error?.message || 'OpenRouter returned HTTP ' + response.status);
+        const content = payload.choices?.[0]?.message?.content;
+        if (typeof content !== 'string' || !content.trim()) throw new Error('Qwen 4 returned an empty response.');
+        return content;
+    }
     const fallback = {
-        gemini: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'],
+        gemini: ['gemini-3.8-flash', 'gemini-3.5-flash'],
         openai: ['gpt-4.1', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4o-mini'],
         local: ['onnx-community/SmolLM2-135M-Instruct-ONNX']
     };
     const names = {
-        gemini: /^gemini-(\d+(?:\.\d+)*)(?:-(flash-lite|flash|pro))(?:-(\d{3}))?$/,
+        gemini: /^gemini-(\d+(?:\.\d+)*)(?:-(flash))(?:-(\d{3}))?$/,
         openai: /^gpt-(\d+(?:\.\d+)*|4o)(?:-(mini|nano))?(?:-(\d{4}-\d{2}-\d{2}))?$/,
         local: /^onnx-community\/SmolLM(\d+)-(\d+)M-Instruct-ONNX$/i
     };
@@ -64,12 +81,13 @@ const OphthalmicModels = (() => {
         let working;
         try { working = localStorage.getItem('ophthalmic-working-' + provider); } catch { /* optional storage */ }
         const models = [...new Set([...available, working, release, ...fallback[provider]].filter(id => id && names[provider].test(id)))];
+        if (provider === 'gemini' && !available.length) models.unshift('gemini-flash-latest');
         recent.set(cacheKey, {models, expires: Date.now() + (available.length ? 3600000 : 60000)});
         return models;
     }
     function success(provider, id) {
         try { if (names[provider].test(id)) localStorage.setItem('ophthalmic-working-' + provider, id); } catch { /* optional storage */ }
     }
-    return {candidates, discover, rank, success};
+    return {candidates, discover, rank, success, qwenChat, qwenModel};
 })();
 if (typeof module !== 'undefined') module.exports = OphthalmicModels;

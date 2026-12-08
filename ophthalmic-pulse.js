@@ -2,7 +2,6 @@
     'use strict';
 
     const PULSE_FEED_URL = 'feeds/ophthalmic-pulse.json';
-    const DAILY_INFOGRAPHIC_URL = 'daily/latest.json';
     const REFRESH_INTERVAL_MS = 15 * 60 * 1000;
     const TICKER_INTERVAL_MS = 9000;
     const EKB_LOGIN_URL = 'https://www.ekb.eg/en/web/guest/login';
@@ -11,7 +10,6 @@
 
     const state = {
         feed: null,
-        daily: null,
         tickerIndex: 0,
         tickerPaused: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
         tickerTimer: null,
@@ -77,13 +75,13 @@
                     <button class="pulse-tab" role="tab" id="pulse-tab-events" aria-controls="pulse-panel-events" aria-selected="true" data-panel="events"><span class="material-symbols-rounded">event_upcoming</span>Events</button>
                     <button class="pulse-tab" role="tab" id="pulse-tab-community" aria-controls="pulse-panel-community" aria-selected="false" data-panel="community"><span class="material-symbols-rounded">diversity_3</span>Community</button>
                     <button class="pulse-tab" role="tab" id="pulse-tab-access" aria-controls="pulse-panel-access" aria-selected="false" data-panel="access"><span class="material-symbols-rounded">library_books</span>Article access</button>
-                    <button class="pulse-tab" role="tab" id="pulse-tab-daily" aria-controls="pulse-panel-daily" aria-selected="false" data-panel="daily"><span class="material-symbols-rounded">auto_awesome</span>Daily infographic</button>
+                    <button class="pulse-tab" role="tab" id="pulse-tab-research" aria-controls="pulse-panel-research" aria-selected="false" data-panel="research"><span class="material-symbols-rounded">auto_awesome</span>Research papers</button>
                 </nav>
                 <div class="pulse-dialog-body">
                     <section class="pulse-panel is-active" role="tabpanel" id="pulse-panel-events" aria-labelledby="pulse-tab-events"></section>
                     <section class="pulse-panel" role="tabpanel" id="pulse-panel-community" aria-labelledby="pulse-tab-community" hidden></section>
                     <section class="pulse-panel" role="tabpanel" id="pulse-panel-access" aria-labelledby="pulse-tab-access" hidden></section>
-                    <section class="pulse-panel" role="tabpanel" id="pulse-panel-daily" aria-labelledby="pulse-tab-daily" hidden></section>
+                    <section class="pulse-panel" role="tabpanel" id="pulse-panel-research" aria-labelledby="pulse-tab-research" hidden></section>
                 </div>
             </section>`;
         document.body.appendChild(overlay);
@@ -328,19 +326,17 @@
         }
     }
 
-    function journalClub(data) {
-        const papers = (data?.sections || []).filter(section => section.type === 'plain_text');
-        const rows = papers.map(section => {
-            const paper = section.references?.[0];
-            const url = safeExternalUrl(paper?.url, '');
+    function journalClub(papers) {
+        const rows = papers.map(paper => {
+            const url = safeExternalUrl(paper.url, '');
             if (!url) return '';
-            const title = section.title.replace(/^\d+\.\s*/, '');
+            const title = paper.title;
             const issues = 'https://github.com/genododi/ophthalmology/issues';
             const thread = new URL(issues);
             thread.searchParams.set('q', 'is:issue in:body "' + url + '"');
             const draft = new URL(issues + '/new');
             draft.searchParams.set('title', 'Journal club · ' + title);
-            draft.searchParams.set('body', paper.citation + '\n' + url + '\n\nHow closely does the study population match the patients you see, and what limits its applicability in your setting?');
+            draft.searchParams.set('body', [paper.authors, title, paper.journal, paper.publicationDate].filter(Boolean).join(' · ') + '\n' + url + '\n\nHow closely does the study population match the patients you see, and what limits its applicability in your setting?');
             return `<li><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(title)}</a>
                 <div><a href="${escapeHtml(thread.href)}" target="_blank" rel="noopener noreferrer">Find discussion</a> ·
                 <a href="${escapeHtml(draft.href)}" target="_blank" rel="noopener noreferrer">Start discussion</a></div></li>`;
@@ -348,45 +344,31 @@
         return rows ? `<section class="journal-club"><h4>International journal club</h4><p>Choose a paper to read or discuss with colleagues on GitHub.</p><ul>${rows}</ul></section>` : '';
     }
 
-    function renderDailyPanel() {
-        const panel = document.getElementById('pulse-panel-daily');
+    function renderResearchPanel() {
+        const panel = document.getElementById('pulse-panel-research');
         if (!panel) return;
-        const item = state.daily;
-        const data = item?.data || item;
-        panel.innerHTML = `
-            <div class="pulse-section-heading"><div><h3>Autogenerated daily infographic</h3><p>Built from the current ophthalmology evidence feed and published only after validation succeeds.</p></div><span class="pulse-status-chip"><span class="material-symbols-rounded" style="font-size:.85rem">cloud_done</span>${item ? 'Published' : 'Awaiting first run'}</span></div>
-            ${item ? `<article class="pulse-daily-card"><div class="pulse-daily-eyebrow">Today’s evidence radar</div><h4>${escapeHtml(data?.title || item.title || 'Daily Ophthalmology Research Pulse')}</h4><p>${escapeHtml(data?.summary || item.summary || 'A concise review of new ophthalmic evidence.')}</p><div class="pulse-daily-actions"><button class="pulse-primary-action" id="pulse-open-daily" type="button"><span class="material-symbols-rounded">visibility</span>Open infographic</button><a class="pulse-secondary-action" href="${DAILY_INFOGRAPHIC_URL}" target="_blank" rel="noopener noreferrer"><span class="material-symbols-rounded">data_object</span>View source data</a></div><div class="pulse-daily-source">Generated ${escapeHtml(item.date ? new Date(item.date).toLocaleString() : 'by the daily workflow')} · Evidence links remain attached to each section.</div></article>`
-                : '<div class="pulse-empty">The daily automation has not published an infographic yet. A validated item will appear here after the next scheduled run.</div>'}`;
-        if (item) {
-            panel.insertAdjacentHTML('beforeend', journalClub(data));
-            const paper = data.sections?.find(section => section.type === 'plain_text');
-            const headline = document.getElementById('desk-paper');
-            const date = document.getElementById('desk-date');
-            if (paper && headline) headline.textContent = paper.title.replace(/^\d+\.\s*/, '');
-            if (date && item.date) {
-                date.dateTime = item.date;
-                date.textContent = new Date(item.date).toLocaleDateString(undefined, {dateStyle: 'long', timeZone: 'UTC'});
-            }
+        const papers = state.feed?.research || [];
+        panel.innerHTML = journalClub(papers) || '<p class="pulse-empty">No research papers are available yet.</p>';
+        const headline = document.getElementById('desk-paper');
+        if (headline && papers.length) headline.textContent = papers[0].title;
+        const date = document.getElementById('desk-date');
+        if (date && state.feed?.generatedAt) {
+            date.dateTime = state.feed.generatedAt;
+            date.textContent = new Date(date.dateTime).toLocaleDateString(undefined, {dateStyle:'long', timeZone:'UTC'});
         }
-        panel.querySelector('#pulse-open-daily')?.addEventListener('click', () => {
-            if (!data) return;
-            closeDialog();
-            document.dispatchEvent(new CustomEvent('ophthalmic:open-infographic', { detail: { data, source: 'daily' } }));
-        });
     }
 
     function renderAllPanels() {
         renderEventsPanel();
         renderCommunityPanel();
         renderAccessPanel();
-        renderDailyPanel();
+        renderResearchPanel();
         startTicker();
     }
 
     async function refreshData() {
-        const results = await Promise.allSettled([OphthalmicPublications.load(PULSE_FEED_URL), OphthalmicPublications.load(DAILY_INFOGRAPHIC_URL)]);
-        if (results[0].status === 'fulfilled') state.feed = results[0].value;
-        if (results[1].status === 'fulfilled') state.daily = results[1].value;
+        try { state.feed = await OphthalmicPublications.load(PULSE_FEED_URL); }
+        catch { /* retain the last loaded feed */ }
         renderAllPanels();
     }
 
@@ -437,7 +419,7 @@
 
     function wireInteractions() {
         document.getElementById('ophthalmic-pulse-btn')?.addEventListener('click', () => openDialog('events'));
-        document.getElementById('desk-radar')?.addEventListener('click', () => openDialog('daily'));
+        document.getElementById('desk-research')?.addEventListener('click', () => openDialog('research'));
         document.getElementById('pulse-ticker-pause').addEventListener('click', () => {
             state.tickerPaused = !state.tickerPaused;
             startTicker();

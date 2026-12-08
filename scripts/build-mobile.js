@@ -20,7 +20,7 @@ const files = [
   'mobile-iap.css'
 ];
 
-const dirs = ['library', 'daily', 'feeds', 'icons'];
+const dirs = ['library', 'feeds', 'icons'];
 
 function resetDir(dir) {
   fs.rmSync(dir, { recursive: true, force: true });

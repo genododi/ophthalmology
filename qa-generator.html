@@ -632,8 +632,13 @@
             <div class="upload-panel">
                 <!-- API Key -->
                 <div class="panel-section">
-                    <div class="panel-title">Gemini API Key</div>
-                    <input type="password" id="api-key" class="api-key-input" placeholder="Enter your Gemini API key">
+                    <label for="qa-provider">Generation model</label>
+                    <select id="qa-provider" class="api-key-input">
+                        <option value="qwen">Qwen 4 · OpenRouter</option>
+                        <option value="gemini">Latest Gemini Flash</option>
+                    </select>
+                    <label for="api-key" id="qa-key-label">OpenRouter API key</label>
+                    <input type="password" id="api-key" class="api-key-input" autocomplete="off" spellcheck="false">
                 </div>
 
                 <!-- File Upload -->
@@ -914,6 +919,12 @@
             generateBtn.disabled = !(hasApiKey && hasText);
         }
 
+        const providerInput = document.getElementById('qa-provider');
+        providerInput.addEventListener('change', () => {
+            apiKeyInput.value = '';
+            document.getElementById('qa-key-label').textContent = providerInput.value === 'qwen' ? 'OpenRouter API key' : 'Gemini API key';
+            updateGenerateButton();
+        });
         apiKeyInput.addEventListener('input', updateGenerateButton);
 
         // Generate Q&A
@@ -922,7 +933,7 @@
             const questionCount = parseInt(questionCountInput.value) || 10;
 
             if (!apiKey) {
-                alert('Please enter your Gemini API key');
+                alert('Please enter the API key for your selected model');
                 return;
             }
 
@@ -944,7 +955,7 @@
             `;
 
             try {
-                const questions = await generateQuestionsWithGemini(apiKey, extractedText, selectedExamType, questionCount);
+                const questions = await generateQuestions(apiKey, extractedText, selectedExamType, questionCount);
                 
                 if (selectedExamType === 'viva') {
                     generatedQA.viva = questions;
@@ -969,7 +980,7 @@
             }
         });
 
-        async function generateQuestionsWithGemini(apiKey, text, examType, count) {
+        async function generateQuestions(apiKey, text, examType, count) {
             const prompt = examType === 'viva' 
                 ? `You are an expert ophthalmology examiner. Based on the following ophthalmology content, generate ${count} high-quality VIVA VOCE examination questions with detailed model answers.
 
@@ -1011,6 +1022,10 @@ ${text.substring(0, 30000)}
 
 Return ONLY valid JSON array, no other text.`;
 
+            if (providerInput.value === 'qwen') {
+                const raw = await OphthalmicModels.qwenChat(apiKey, [{role:'user', content:prompt}], 8192);
+                return parseQuestions(raw);
+            }
             const models = await OphthalmicModels.candidates('gemini', apiKey);
 
             let lastError = null;
@@ -1040,17 +1055,7 @@ Return ONLY valid JSON array, no other text.`;
                     const data = await response.json();
                     const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
 
-                    // Extract JSON from response
-                    const jsonMatch = responseText.match(/\[[\s\S]*\]/);
-                    if (!jsonMatch) {
-                        console.log(`Model ${model} returned invalid JSON, trying next...`);
-                        lastError = new Error('Could not parse response as JSON');
-                        continue;
-                    }
-
-                    console.log(`Success with model: ${model}`);
-                    const questions = JSON.parse(jsonMatch[0]);
-                    if (!questions.length || !questions.every(item => item.question && item.answer)) throw new Error('Incomplete questions');
+                    const questions = parseQuestions(responseText);
                     OphthalmicModels.success('gemini', model);
                     return questions;
                     
@@ -1063,6 +1068,13 @@ Return ONLY valid JSON array, no other text.`;
             
             // All models failed
             throw lastError || new Error('All Gemini models failed');
+        }
+
+        function parseQuestions(raw) {
+            const match = raw.match(/\[[\s\S]*\]/);
+            const questions = match ? JSON.parse(match[0]) : [];
+            if (!questions.length || !questions.every(item => item?.question && item.answer)) throw new Error('Incomplete questions');
+            return questions;
         }
 
         function renderResults() {

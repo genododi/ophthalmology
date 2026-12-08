@@ -6,7 +6,7 @@ test('Gemini discovery uses numeric releases and skips previews and specialist m
     const rows = ['3.8-flash','3.10-flash','3.10-flash-lite','3.10-flash-image','4-pro-preview','3.10-pro']
         .map(suffix => ({name:'models/gemini-' + suffix, supportedGenerationMethods:['generateContent']}));
     rows.push({name:'models/gemini-5-flash', supportedGenerationMethods:['embedContent']});
-    assert.deepEqual(catalog.rank('gemini', rows), ['gemini-3.10-flash','gemini-3.10-pro','gemini-3.10-flash-lite','gemini-3.8-flash']);
+    assert.deepEqual(catalog.rank('gemini', rows), ['gemini-3.10-flash','gemini-3.8-flash']);
 });
 
 test('OpenAI selection excludes audio, research and realtime models', () => {
@@ -24,5 +24,19 @@ test('catalog outage preserves the last working choice before built-in fallbacks
     const previous = Object.getOwnPropertyDescriptor(global, 'localStorage');
     Object.defineProperty(global, 'localStorage', {configurable:true, value:{getItem: () => 'gemini-3.9-flash'}});
     t.after(() => previous ? Object.defineProperty(global, 'localStorage', previous) : delete global.localStorage);
-    assert.equal((await catalog.candidates('gemini','offline-test'))[0], 'gemini-3.9-flash');
+    const models = await catalog.candidates('gemini','offline-test');
+    assert.deepEqual(models.slice(0,2), ['gemini-flash-latest', 'gemini-3.9-flash']);
+});
+
+test('Qwen sends only the selected OpenRouter credential and requested format', async t => {
+    t.mock.method(global, 'fetch', async (url, request) => {
+        assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
+        assert.equal(request.headers.Authorization, 'Bearer unit-test');
+        const body = JSON.parse(request.body);
+        assert.equal(body.model, 'qwen/qwen4-35b-a3b');
+        assert.deepEqual(body.response_format, {type:'json_object'});
+        return {ok:true, json:async () => ({choices:[{message:{content:'sample'}}]})};
+    });
+    await assert.rejects(catalog.qwenChat('', [], 16), /OpenRouter API key/);
+    assert.equal(await catalog.qwenChat('unit-test', [{role:'user', content:'Example'}], 16, true), 'sample');
 });

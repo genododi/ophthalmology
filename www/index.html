@@ -10,6 +10,13 @@
     <meta name="author" content="Dr Mahmoud Sami Abouzeid">
     <meta name="copyright" content="Copyright 2026 Dr Mahmoud Sami Abouzeid">
     <title>Ophthalmic Infographic Creator</title>
+    <meta name="description" content="AI-powered ophthalmology infographic creator and knowledge base: turn topics, notes and PDFs into clinical posters, quizzes, flashcards, mind maps and slide decks.">
+    <meta name="theme-color" content="#235752">
+    <link rel="manifest" href="app.webmanifest">
+    <link rel="apple-touch-icon" href="icons/app-192.png">
+    <meta property="og:title" content="Ophthalmic Infographic Creator">
+    <meta property="og:description" content="Turn ophthalmology topics and notes into clinical infographics, quizzes, flashcards and slide decks.">
+    <meta property="og:type" content="website">
     <!-- Favicon to prevent 404 - multiple formats for browser compatibility -->
     <link rel="icon" type="image/svg+xml"
         href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👁️</text></svg>">
@@ -29,7 +36,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet"
         href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap" />
-    <link rel="stylesheet" href="style.css?v=2026090202">
+    <link rel="stylesheet" href="style.css?v=2026120601">
+    <link rel="stylesheet" href="ophthalmic-pulse.css?v=2026120601">
     <link rel="stylesheet" href="mobile-iap.css?v=2026061701">
     <!-- Import map for ES modules - works on hosted servers -->
     <script type="importmap">
@@ -70,10 +78,40 @@
             </div>
 
             <div class="control-group">
+                <label for="topic-input">Infographic topic</label>
+                <textarea id="topic-input"
+                    placeholder="Paste your text or describe an ophthalmic topic (e.g., 'Glaucoma management guidelines')..."></textarea>
+            </div>
+
+            <!-- Resource Upload Section -->
+            <div class="control-group resource-upload-group">
+                <label>Source material</label>
+                <div class="file-upload-wrapper">
+                    <input type="file" id="resource-upload" accept=".pdf,.txt,.doc,.docx" multiple hidden>
+                    <button type="button" class="file-upload-btn" id="upload-trigger-btn">
+                        <span class="material-symbols-rounded">upload_file</span>
+                        Upload File
+                    </button>
+                </div>
+                <div id="uploaded-files-list" class="uploaded-files"></div>
+                <small class="hint">Upload PDF, TXT, or DOCX files to use as source material for generation</small>
+            </div>
+
+            <label class="compose-photo"><input type="checkbox" id="compose-photos"> Find credited clinical photos</label>
+            <button id="generate-btn" class="primary-btn">
+                Generate Infographic
+            </button>
+
+            <details class="engine-drawer"><summary>Generation settings</summary>
+            <div class="control-group">
                 <label>Generation Source</label>
                 <div class="source-selector" role="radiogroup" aria-label="Generation Source">
                     <label class="model-radio source-radio">
-                        <input type="radio" name="generation-source" value="web-llm" checked style="accent-color:#2563eb;">
+                        <input type="radio" name="generation-source" value="qwen" checked>
+                        Qwen 4
+                    </label>
+                    <label class="model-radio source-radio">
+                        <input type="radio" name="generation-source" value="web-llm" style="accent-color:#2563eb;">
                         <span class="material-symbols-rounded">biotech</span>
                         HF Med LLM
                     </label>
@@ -88,16 +126,32 @@
                         OpenAI
                     </label>
                 </div>
-                <small class="hint" id="generation-source-hint">Default: EYE-Llama, the peer-reviewed ophthalmology LLM (iScience 2025), via Hugging Face Inference.</small>
+                <small class="hint" id="generation-source-hint">Choose the engine for this infographic.</small>
             </div>
 
-            <div class="control-group" id="hf-key-group">
-                <label for="hf-api-token">Hugging Face Token <span style="font-size: 0.75rem; color: #64748b; font-weight: 400;">(optional)</span></label>
-                <div class="input-wrapper">
-                    <span class="material-symbols-rounded input-icon">key</span>
-                    <input type="password" id="hf-api-token" placeholder="Paste your Hugging Face token (hf_...)">
+            <div class="control-group hf-auto-group" id="hf-auto-group" aria-live="polite">
+                <div class="hf-auto-heading">
+                    <span class="hf-auto-title"><span class="material-symbols-rounded">memory</span> MedGemma 2 E4B</span>
+                    <span class="hf-auto-badge" id="hf-auto-badge" data-state="starting">On device</span>
                 </div>
-                <small class="hint">Generates the complete infographic in-app with automatic medical-LLM fallbacks (OpenBioLLM, Meditron, BioMistral). No prompt copying or JSON pasting. Get a free token at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener" style="color:#3b82f6;">huggingface.co/settings/tokens</a>. Saved in this browser only.</small>
+                <div class="hf-auto-status-row">
+                    <span class="material-symbols-rounded hf-auto-status-icon" id="hf-auto-status-icon">progress_activity</span>
+                    <span id="hf-auto-status">Choose a model file or enter a read token.</span>
+                </div>
+                <div class="hf-auto-progress" id="hf-auto-progress" role="progressbar" aria-label="HF Med model loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <span id="hf-auto-progress-bar"></span>
+                </div>
+                <label for="hf-med-token">Hugging Face read token</label>
+                <input id="hf-med-token" type="password" autocomplete="off" spellcheck="false" placeholder="Only used in this tab">
+                <label for="hf-med-file">Or open the downloaded MedGemma file</label>
+                <input id="hf-med-file" type="file" accept=".litertlm">
+                <small class="hint"><a href="https://huggingface.co/litert-community/medgemma-2-e4b-it-litert-lm" target="_blank" rel="noopener noreferrer">Get access to MedGemma 2</a>. The 4.69 GB download starts when you generate. Without a token or model file, the compact generator is used.</small>
+            </div>
+
+            <div class="control-group" id="qwen-key-group">
+                <label for="qwen-api-key">OpenRouter API key</label>
+                <input type="password" id="qwen-api-key" autocomplete="off" spellcheck="false">
+                <small class="hint">Qwen 4 runs through OpenRouter. Your key stays in this tab.</small>
             </div>
 
             <div class="control-group" id="gemini-key-group">
@@ -132,41 +186,17 @@
             <div class="control-group" id="gemini-model-group">
                 <label>Gemini Model</label>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <div class="model-radio" aria-label="Gemini 3.8 Flash with automatic capacity fallbacks">
+                    <div class="model-radio" aria-label="Automatic Gemini model selection">
                         <span class="material-symbols-rounded" style="font-size:1rem;">bolt</span>
-                        Gemini 3.8 Flash
+                        Latest Gemini Flash
                     </div>
                 </div>
-                <small class="hint">Uses Gemini 3.8 Flash, then automatically tries Gemini 3.5 Flash and Gemini 3.1 Flash-Lite when a model is temporarily busy or reaches its model quota.</small>
+                <small class="hint">Uses the latest compatible model available to your key and retries with a fallback if needed.</small>
             </div>
 
-            <div class="control-group">
-                <label for="topic-input">Topic or Text</label>
-                <textarea id="topic-input"
-                    placeholder="Paste your text or describe an ophthalmic topic (e.g., 'Glaucoma management guidelines')..."></textarea>
-            </div>
-
-            <!-- Resource Upload Section -->
-            <div class="control-group resource-upload-group">
-                <label>Attach Resources (Optional)</label>
-                <div class="file-upload-wrapper">
-                    <input type="file" id="resource-upload" accept=".pdf,.txt,.doc,.docx" multiple hidden>
-                    <button type="button" class="file-upload-btn" id="upload-trigger-btn">
-                        <span class="material-symbols-rounded">upload_file</span>
-                        Upload File
-                    </button>
-                </div>
-                <div id="uploaded-files-list" class="uploaded-files"></div>
-                <small class="hint">Upload PDF, TXT, or DOCX files to use as source material for generation</small>
-            </div>
-
-            <button id="generate-btn" class="primary-btn">
-                Generate Infographic
-            </button>
-
+            </details>
             <!-- Quick Access Library Button -->
-            <button id="sidebar-library-btn" class="secondary-btn"
-                style="margin-top: 0.75rem; width: 100%; display: flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.75rem 1rem; background: linear-gradient(135deg, #334155 0%, #1e293b 100%); color: #e2e8f0; border: 1px solid #475569; border-radius: 12px; cursor: pointer; font-size: 0.9rem; font-weight: 500; transition: all 0.2s ease;">
+            <button id="sidebar-library-btn" class="secondary-btn">
                 <span class="material-symbols-rounded" style="font-size: 1.2rem;">inventory_2</span>
                 Open Library
             </button>
@@ -232,22 +262,22 @@
         <main class="main-content">
             <div class="top-controls">
                 <div class="action-group" id="context-actions">
-                    <button class="icon-btn" id="print-btn" title="Print Poster (A4)">
+                    <button class="icon-btn" id="print-btn" data-label="Print" title="Print Poster (A4)">
                         <span class="material-symbols-rounded">print</span>
                     </button>
-                    <button class="icon-btn" id="poster-btn" title="Toggle Landscape Poster">
+                    <button class="icon-btn" id="poster-btn" data-label="Landscape" title="Toggle Landscape Poster">
                         <span class="material-symbols-rounded">panorama</span>
                     </button>
-                    <button class="icon-btn" id="read-aloud-btn" title="Read Infographic">
+                    <button class="icon-btn" id="read-aloud-btn" data-label="Read aloud" title="Read Infographic">
                         <span class="material-symbols-rounded">record_voice_over</span>
                     </button>
-                    <button class="icon-btn" id="save-btn" title="Save to Knowledge Base">
+                    <button class="icon-btn" id="save-btn" data-label="Save" title="Save to Knowledge Base">
                         <span class="material-symbols-rounded">bookmark_add</span>
                     </button>
-                    <button class="icon-btn" id="submit-community-btn" title="Submit to Community">
+                    <button class="icon-btn" id="submit-community-btn" data-label="Submit" title="Submit to Community">
                         <span class="material-symbols-rounded">group_add</span>
                     </button>
-                    <button class="icon-btn" id="download-pdf-btn" title="Download PDF" style="display: none;">
+                    <button class="icon-btn" id="download-pdf-btn" data-label="PDF" title="Download PDF" style="display: none;">
                         <span class="material-symbols-rounded">download</span>
                     </button>
                 </div>
@@ -255,47 +285,50 @@
                 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.4/jspdf.plugin.autotable.min.js"></script>
                 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
                 <div class="action-group" id="global-actions">
-                    <button class="icon-btn home-notification-button" id="home-btn" title="Home / Reset">
+                    <button class="icon-btn home-notification-button" id="home-btn" data-label="Home" title="Home / Reset">
                         <span class="material-symbols-rounded">home</span>
                         <span id="today-infographic-count" class="today-infographic-count" hidden aria-label="New infographics today">0</span>
                     </button>
-                    <button class="icon-btn" id="sync-btn" title="Sync with Server">
+                    <button class="icon-btn" id="sync-btn" data-label="Sync" title="Sync with Server">
                         <span class="material-symbols-rounded">sync</span>
                     </button>
-                    <button class="icon-btn" id="sync-status-btn" title="Library Sync Status">
+                    <button class="icon-btn" id="sync-status-btn" data-label="Sync status" title="Library Sync Status">
                         <span class="material-symbols-rounded">compare_arrows</span>
                     </button>
-                    <button class="icon-btn" id="ftp-btn" title="FTP Server Settings">
+                    <button class="icon-btn" id="ftp-btn" data-label="FTP" title="FTP Server Settings">
                         <span class="material-symbols-rounded">cloud_sync</span>
                     </button>
-                    <button class="icon-btn" id="community-btn" title="Community Hub">
+                    <button class="icon-btn" id="community-btn" data-label="Community" title="Community Hub">
                         <span class="material-symbols-rounded">groups</span>
                     </button>
-                    <a href="moderation.html" class="icon-btn" id="admin-btn" title="Admin Moderation Panel">
+                    <button class="icon-btn pulse-launch-button" id="ophthalmic-pulse-btn" data-label="Pulse" title="Ophthalmic Pulse: events, community and article access" aria-label="Open Ophthalmic Pulse">
+                        <span class="material-symbols-rounded">language</span>
+                        <span class="pulse-live-dot" aria-hidden="true"></span>
+                    </button>
+                    <a href="moderation.html" class="icon-btn" id="admin-btn" data-label="Admin" title="Admin Moderation Panel">
                         <span class="material-symbols-rounded">admin_panel_settings</span>
                     </a>
-                    <a href="qa-generator.html" class="icon-btn" id="qa-btn" title="Q&A Generator (Viva & OSCE)">
+                    <a href="qa-generator.html" class="icon-btn" id="qa-btn" data-label="Q&amp;A" title="Q&A Generator (Viva & OSCE)">
                         <span class="material-symbols-rounded">quiz</span>
                     </a>
-                    <button class="icon-btn" id="library-btn" title="Open Knowledge Base">
+                    <button class="icon-btn" id="library-btn" data-label="Library" title="Open Library">
                         <span class="material-symbols-rounded">inventory_2</span>
                     </button>
                 </div>
             </div>
 
             <div id="output-container" class="output-wrapper empty-state">
-                <div class="empty-icon-container">
-                    <span class="material-symbols-rounded">auto_awesome</span>
-                </div>
-                <div class="empty-message">
-                    <h2>Design Your Infographic</h2>
-                    <p>Enter an ophthalmic topic (e.g., "Diabetic Retinopathy Stages") or paste text to generate a
-                        professional visual summary.</p>
-                    <button id="library-btn-empty" class="btn-text-icon" style="margin-top: 1.5rem;">
-                        <span class="material-symbols-rounded">inventory_2</span>
-                        Open Library
-                    </button>
-                </div>
+                <section class="reading-desk" aria-labelledby="desk-title">
+                    <h2 id="desk-title">Ophthalmology reading room</h2>
+                    <p class="desk-byline">Teaching notes and clinical evidence, curated by Dr Mahmoud Sami Abouzeid.</p>
+                    <div class="desk-actions"><button type="button" id="library-btn-empty">Browse library</button>
+                        <button type="button" id="desk-create">Create an infographic</button></div>
+                    <article class="desk-edition">
+                        <div><h3>Recent ophthalmology papers</h3><time id="desk-date"></time></div>
+                        <p id="desk-paper">Read the latest ophthalmology papers and their original sources.</p>
+                        <button type="button" id="desk-research">Browse papers <span aria-hidden="true">→</span></button>
+                    </article>
+                </section>
                 <!-- Infographic content will be injected here -->
             </div>
 
@@ -309,41 +342,42 @@
     <div id="library-modal" class="modal-overlay">
         <div class="modal-content modal-lg">
             <div class="modal-header">
-                <h2>Knowledge Base <span id="library-count-badge" class="count-badge" style="display: none;">0</span>
+                <h2>Library <span id="library-count-badge" class="count-badge" style="display: none;">0</span>
                 </h2>
-                <div style="display: flex; gap: 8px;">
+                <div class="library-header-actions"><details class="library-manage"><summary>Manage library</summary><div class="library-manage-menu">
                     <button id="auto-chapter-btn" class="icon-btn-ghost" title="Auto-Chapterize by Title">
-                        <span class="material-symbols-rounded">auto_awesome</span>
+                        <span class="material-symbols-rounded">auto_awesome</span><span>Auto-Chapterize by Title</span>
                     </button>
                     <button id="find-duplicates-btn" class="icon-btn-ghost" title="Find & Remove Duplicates">
-                        <span class="material-symbols-rounded">content_copy</span>
+                        <span class="material-symbols-rounded">content_copy</span><span>Find & Remove Duplicates</span>
                     </button>
                     <button id="merge-similar-btn" class="icon-btn-ghost" title="Merge Similar Topics">
-                        <span class="material-symbols-rounded">merge</span>
+                        <span class="material-symbols-rounded">merge</span><span>Merge Similar Topics</span>
                     </button>
                     <button id="import-server-btn" class="icon-btn-ghost" title="Import from Server">
-                        <span class="material-symbols-rounded">cloud_download</span>
+                        <span class="material-symbols-rounded">cloud_download</span><span>Import from Server</span>
                     </button>
                     <button id="manage-server-library-btn" class="icon-btn-ghost" title="Select, edit or delete server infographics">
-                        <span class="material-symbols-rounded">cloud_sync</span>
+                        <span class="material-symbols-rounded">cloud_sync</span><span>Select, edit or delete server infographics</span>
                     </button>
                     <button id="export-server-btn" class="icon-btn-ghost" title="Upload to Server Library or Community Hub"
                         style="display: none;">
-                        <span class="material-symbols-rounded">cloud_upload</span>
+                        <span class="material-symbols-rounded">cloud_upload</span><span>Upload to Server Library or Community Hub</span>
                     </button>
                     <button id="check-categorisation-btn" class="icon-btn-ghost" title="Check / Correct Categorisation">
-                        <span class="material-symbols-rounded">fact_check</span>
+                        <span class="material-symbols-rounded">fact_check</span><span>Check / Correct Categorisation</span>
                     </button>
                     <button id="red-flags-btn" class="icon-btn-ghost" title="View Red Flags Section"
                         style="color: #ef4444;">
-                        <span class="material-symbols-rounded">flag</span>
+                        <span class="material-symbols-rounded">flag</span><span>View Red Flags Section</span>
                     </button>
                     <button id="kanski-backfill-btn" class="icon-btn-ghost"
                         title="Auto-attach Kanski clinical photos to ALL saved infographics"
                         style="color: #0891b2;">
-                        <span class="material-symbols-rounded">photo_library</span>
+                        <span class="material-symbols-rounded">photo_library</span><span>Auto-attach Kanski clinical photos to ALL saved infographics</span>
                     </button>
-                    <button id="close-modal-btn" class="icon-btn-ghost">
+                    </div></details>
+                    <button aria-label="Close library" id="close-modal-btn" class="icon-btn-ghost">
                         <span class="material-symbols-rounded">close</span>
                     </button>
                 </div>
@@ -1171,14 +1205,23 @@
     <script src="community-submissions.js?v=2026082002"></script>
     <script src="mobile-billing-config.js?v=2026061701"></script>
     <script src="mobile-iap.js?v=2026061701"></script>
-    <!-- Load Google Generative AI as fallback for local file:// protocol -->
+    <script src="published-data.js"></script>
+    <script src="model-catalog.js"></script>
+    <script src="ophthalmic-pulse.js?v=2026120601"></script>
     <script>
-        if (window.location.protocol === 'file:') {
-            console.warn('Running locally via file:// protocol. ES modules may not work. Please use a local server (e.g., npx serve) or access via GitHub Pages.');
+        // On small screens the editor is a drawer over the reading room.
+        if (matchMedia('(max-width: 768px)').matches) {
+            document.getElementById('sidebar').classList.add('collapsed');
+            document.querySelector('.app-container').classList.add('sidebar-collapsed');
         }
     </script>
-    <script type="module" src="script.js?v=2026093001"></script>
-    <div style="text-align:center;padding:8px;font-size:11px;color:#94a3b8;opacity:0.6;">v2026.08.20.03</div>
+    <script type="module" src="script.js?v=2026120601"></script>
+    <div style="text-align:center;padding:8px 8px 62px;font-size:11px;color:#94a3b8;opacity:0.6;">v2026.09.01.04</div>
+    <script>
+        if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.() && location.protocol !== 'file:') {
+            navigator.serviceWorker.register('./offline-worker.js').catch(error => console.info('Offline setup unavailable', error.message));
+        }
+    </script>
 </body>
 
 </html>

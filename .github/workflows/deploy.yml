@@ -37,10 +37,6 @@ jobs:
           LINKEDIN_VERSION: ${{ secrets.LINKEDIN_VERSION }}
         run: node scripts/update-ophthalmic-pulse.mjs
 
-      - name: Generate and validate today's infographic
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: node scripts/generate-daily-infographic.mjs
-
       - name: Verify new default models
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
@@ -50,23 +46,6 @@ jobs:
 
       - name: Generate library index
         run: python3 sync_to_github.py --index
-
-      - name: Mirror validated infographic to configured server
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        env:
-          DAILY_UPLOAD_URL: ${{ secrets.DAILY_UPLOAD_URL }}
-          DAILY_UPLOAD_TOKEN: ${{ secrets.DAILY_UPLOAD_TOKEN }}
-        run: |
-          if [ -z "$DAILY_UPLOAD_URL" ] || [ -z "$DAILY_UPLOAD_TOKEN" ]; then
-            echo "External daily upload is not configured; GitHub Pages remains the publication server."
-            exit 0
-          fi
-          curl --fail-with-body --silent --show-error \
-            --retry 2 \
-            --header "Authorization: Bearer $DAILY_UPLOAD_TOKEN" \
-            --header "Content-Type: application/json" \
-            --data-binary @daily/latest.json \
-            "$DAILY_UPLOAD_URL"
 
       - name: Validate JavaScript syntax
         run: |
@@ -125,7 +104,7 @@ jobs:
           # The Pages artifact already contains the freshly generated index.
           # Do not commit it: legacy items without stored dates can reorder
           # between runners and create a very large no-content-change diff.
-          git add model-defaults.json feeds/ophthalmic-pulse.json daily/ library/daily_*
+          git add model-defaults.json feeds/ophthalmic-pulse.json
           if git diff --cached --quiet; then
             echo "Daily content is already current."
           else

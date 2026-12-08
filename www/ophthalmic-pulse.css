@@ -461,3 +461,19 @@ body:has(#library-modal.active) .ophthalmic-event-ticker { visibility: hidden; }
     .pulse-ticker-copy span { display: block; font-size: .65rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 }
 @media print { .ophthalmic-event-ticker { display: none; } }
+
+/* ---- Congress diary in the homepage style (Dec 2026) ---------------------
+   Paper card, Georgia date and the reading room's green buttons; on wide
+   screens it lines up with the main content column instead of the window. */
+.ophthalmic-event-ticker { background: #fbfaf6; color: #193837; border: 1px solid #c9d6cf; border-radius: 14px; box-shadow: 0 10px 28px rgba(25, 56, 55, .14); backdrop-filter: none; }
+.ophthalmic-event-ticker.pulse-aligned { left: var(--pulse-ticker-left); width: var(--pulse-ticker-width); transform: none; }
+.pulse-ticker-label { color: #385d55; border-right-color: #c9d6cf; letter-spacing: .1em; }
+.ticker-date { color: #6b7f7a; }
+.ticker-date b { color: #193837; }
+.pulse-ticker-copy strong { color: #193837; font: 500 .95rem/1.25 Georgia, serif; }
+.pulse-ticker-copy span { color: #55706b; }
+.pulse-ticker-control { color: #174d49; border-color: #98ada6; border-radius: 6px; }
+.pulse-ticker-control:hover { box-shadow: 0 0 0 2px #799a90; }
+.pulse-ticker-open { background: #235752; color: #fff; border-radius: 6px; }
+.pulse-ticker-open:hover { background: #1b4743; }
+.ophthalmic-event-ticker :focus-visible { outline: 3px solid #aa5a2d; outline-offset: 2px; }

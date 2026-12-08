@@ -57,6 +57,22 @@
             <button id="pulse-ticker-pause" class="pulse-ticker-control" type="button" aria-label="Pause event rotation"><span class="material-symbols-rounded">pause</span></button>
             <button class="pulse-ticker-open" aria-label="View all events" id="pulse-ticker-open" type="button"><span class="material-symbols-rounded">arrow_upward</span><span>View all</span></button>`;
         document.body.appendChild(ticker);
+        // Line the diary up with the main content column on wide screens.
+        const alignTicker = () => {
+            const host = document.querySelector('.main-content #output-container') || document.querySelector('.main-content');
+            const rect = host && host.getBoundingClientRect();
+            if (!rect || window.innerWidth <= 760 || rect.width < 320) { ticker.classList.remove('pulse-aligned'); return; }
+            ticker.style.setProperty('--pulse-ticker-left', `${Math.round(rect.left)}px`);
+            ticker.style.setProperty('--pulse-ticker-width', `${Math.round(rect.width)}px`);
+            ticker.classList.add('pulse-aligned');
+        };
+        alignTicker();
+        window.addEventListener('resize', alignTicker);
+        if ('ResizeObserver' in window) {
+            const observed = document.querySelector('.main-content');
+            if (observed) new ResizeObserver(alignTicker).observe(observed);
+        }
+        document.addEventListener('transitionend', event => { if (event.target?.id === 'sidebar') alignTicker(); });
 
         const overlay = document.createElement('div');
         overlay.className = 'ophthalmic-pulse-overlay';

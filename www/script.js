@@ -13,32 +13,31 @@ const generationSourceHint = document.getElementById('generation-source-hint');
 const geminiKeyGroup = document.getElementById('gemini-key-group');
 const openaiKeyGroup = document.getElementById('openai-key-group');
 const geminiModelGroup = document.getElementById('gemini-model-group');
-const hfKeyGroup = document.getElementById('hf-key-group');
-const hfTokenInput = document.getElementById('hf-api-token');
+const hfAutoGroup = document.getElementById('hf-auto-group');
+const hfAutoBadge = document.getElementById('hf-auto-badge');
+const hfAutoStatus = document.getElementById('hf-auto-status');
+const hfAutoStatusIcon = document.getElementById('hf-auto-status-icon');
+const hfAutoProgress = document.getElementById('hf-auto-progress');
+const hfAutoProgressBar = document.getElementById('hf-auto-progress-bar');
 
-const BEST_WEB_LLM = Object.freeze({
-    name: 'EYE-Llama QA',
-    provider: 'Hugging Face',
-    url: 'https://huggingface.co/QIAIUNCC/EYE-Llama_qa',
-    verifiedLabel: 'peer-reviewed ophthalmology LLM (iScience 2025)'
-});
+const MEDGEMMA_REPO = 'litert-community/medgemma-2-e4b-it-litert-lm';
 
-// Hugging Face Inference configuration.
-// EYE-Llama (UNC) is the most advanced reputable ophthalmology-specific LLM on
-// Hugging Face - pretrained on ophthalmology literature (PubMed, EyeWiki,
-// textbooks) and evaluated against Llama 2/3, Meditron, ChatDoctor and ChatGPT.
-// It is tried first; the rest are reputable medical/general fallbacks so a
-// generation still succeeds when a model is unavailable to a given token.
-const HF_INFERENCE_URL = 'https://router.huggingface.co/hf-inference/models';
-const HF_TOKEN_STORAGE = 'hfApiToken';
-const HF_MEDICAL_MODELS = Object.freeze([
-    { id: 'QIAIUNCC/EYE-Llama_qa', name: 'EYE-Llama QA', detail: 'Peer-reviewed ophthalmology LLM (iScience 2025)' },
-    { id: 'QIAIUNCC/EYE-Llama_gqa', name: 'EYE-Llama GQA', detail: 'Ophthalmology LLM (general QA)' },
-    { id: 'aaditya/Llama3-OpenBioLLM-8B', name: 'OpenBioLLM-8B', detail: 'Top open medical LLM (Open Medical-LLM Leaderboard)' },
-    { id: 'epfl-llm/meditron-7b', name: 'Meditron-7B', detail: 'EPFL medical LLM' },
-    { id: 'BioMistral/BioMistral-7B', name: 'BioMistral-7B', detail: 'Biomedical Mistral fine-tune' },
-    { id: 'mistralai/Mistral-7B-Instruct-v0.3', name: 'Mistral 7B v0.3', detail: 'General fallback (hosted serverless)' }
-]);
+// Keyless Hugging Face configuration. Transformers.js downloads public ONNX
+// files directly from the Hub and performs inference inside the browser. The
+// compact instruction model is used for a short clinical synthesis; the app's
+// deterministic evidence-first builder owns the infographic structure so a
+// complete result is still produced on devices that cannot run local ML.
+const HF_TRANSFORMERS_JS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.0.1';
+let HF_BROWSER_MODEL = {
+    id: 'onnx-community/SmolLM2-135M-Instruct-ONNX',
+    name: 'SmolLM2-135M-Instruct',
+    webgpuDtype: 'q4f16',
+    wasmDtype: 'q4'
+};
+const HF_AUTO_MODEL_WAIT_MS = 9000;
+let hfBrowserGenerator = null;
+let hfBrowserModelPromise = null;
+let hfBrowserModelDevice = '';
 
 // Gemini API keys stay browser-local. A localhost Keychain value can seed the pool.
 const GEMINI_API_KEY_STORAGE = 'geminiApiKey';
@@ -393,12 +392,13 @@ function initTopicDefault() {
 
 function getSelectedGenerationSource() {
     const checked = document.querySelector('input[name="generation-source"]:checked');
-    return checked ? checked.value : 'web-llm';
+    return checked ? checked.value : 'qwen';
 }
 
 function setGenerationGroupState(group, disabled) {
     if (!group) return;
     group.classList.toggle('is-disabled', disabled);
+    group.hidden = disabled;
     group.querySelectorAll('input, button, select, textarea').forEach(el => {
         el.disabled = disabled;
     });
@@ -406,14 +406,17 @@ function setGenerationGroupState(group, disabled) {
 
 function updateGenerationSourceUI() {
     const source = getSelectedGenerationSource();
+    setGenerationGroupState(document.getElementById('qwen-key-group'), source !== 'qwen');
     setGenerationGroupState(geminiKeyGroup, source !== 'gemini');
     setGenerationGroupState(openaiKeyGroup, source !== 'openai');
-    setGenerationGroupState(hfKeyGroup, source !== 'web-llm');
+    setGenerationGroupState(hfAutoGroup, source !== 'web-llm');
     if (geminiModelGroup) geminiModelGroup.hidden = source !== 'gemini';
 
     if (!generationSourceHint) return;
-    if (source === 'web-llm') {
-        generationSourceHint.textContent = `${BEST_WEB_LLM.provider} ${BEST_WEB_LLM.name} (${BEST_WEB_LLM.verifiedLabel}) generates in-app via Hugging Face Inference, with automatic fallbacks (OpenBioLLM, Meditron, BioMistral, Mistral).`;
+    if (source === 'qwen') {
+        generationSourceHint.textContent = 'Send this topic and uploaded source text to Qwen 4 through OpenRouter.';
+    } else if (source === 'web-llm') {
+        generationSourceHint.textContent = 'MedGemma 2 E4B runs locally with WebGPU. Compact mode is available without credentials.';
     } else if (source === 'gemini') {
         generationSourceHint.textContent = 'Use a browser-side Gemini API key for direct in-app generation.';
     } else {
@@ -421,19 +424,120 @@ function updateGenerationSourceUI() {
     }
 }
 
-function initHuggingFaceToken() {
-    if (!hfTokenInput) return;
-    hfTokenInput.value = localStorage.getItem(HF_TOKEN_STORAGE) || '';
-    hfTokenInput.addEventListener('change', () => {
-        try {
-            localStorage.setItem(HF_TOKEN_STORAGE, hfTokenInput.value.trim());
-        } catch { /* ignore */ }
+function setHFAutoModelStatus({ state = 'starting', message = '', progress = null, icon = 'progress_activity', spinning = false } = {}) {
+    if (hfAutoBadge) {
+        hfAutoBadge.dataset.state = state;
+        hfAutoBadge.textContent = state === 'ready' ? 'Ready'
+            : state === 'fallback' ? 'Auto fallback'
+                : state === 'error' ? 'Limited' : 'Loading';
+    }
+    if (hfAutoStatus && message) hfAutoStatus.textContent = message;
+    if (hfAutoStatusIcon) {
+        hfAutoStatusIcon.textContent = icon;
+        hfAutoStatusIcon.classList.toggle('is-spinning', spinning);
+    }
+    if (Number.isFinite(progress)) {
+        const bounded = Math.max(0, Math.min(100, Number(progress)));
+        if (hfAutoProgress) hfAutoProgress.setAttribute('aria-valuenow', String(Math.round(bounded)));
+        if (hfAutoProgressBar) hfAutoProgressBar.style.width = `${bounded}%`;
+    }
+}
+
+function handleHFAutoModelProgress(event = {}) {
+    const progress = Number(event.progress);
+    if (event.status === 'ready') {
+        setHFAutoModelStatus({ state: 'starting', message: 'Optimizing the on-device model…', progress: 96, icon: 'memory', spinning: true });
+        return;
+    }
+    if (Number.isFinite(progress)) {
+        setHFAutoModelStatus({
+            state: 'starting',
+            message: `Downloading and caching the keyless model… ${Math.round(progress)}%`,
+            progress,
+            icon: 'download',
+            spinning: false
+        });
+    }
+}
+
+async function loadHFAutoModel() {
+    if (hfBrowserGenerator) return hfBrowserGenerator;
+    if (hfBrowserModelPromise) return hfBrowserModelPromise;
+
+    hfBrowserModelPromise = (async () => {
+        setHFAutoModelStatus({ state: 'starting', message: 'Loading Hugging Face Transformers.js…', progress: 2, icon: 'progress_activity', spinning: true });
+        const { pipeline, env } = await import(HF_TRANSFORMERS_JS_URL);
+        env.allowLocalModels = false;
+        env.useBrowserCache = true;
+        const useWebGPU = Boolean(navigator.gpu);
+        hfBrowserModelDevice = useWebGPU ? 'WebGPU' : 'WASM';
+        setHFAutoModelStatus({
+            state: 'starting',
+            message: `Downloading the model once for ${hfBrowserModelDevice}…`,
+            progress: 4,
+            icon: 'download',
+            spinning: false
+        });
+        const models = await OphthalmicModels.candidates('local');
+        let lastError;
+        for (const id of models) {
+            try {
+                hfBrowserGenerator = await pipeline('text-generation', id, {
+                    device: useWebGPU ? 'webgpu' : 'wasm',
+                    dtype: useWebGPU ? HF_BROWSER_MODEL.webgpuDtype : HF_BROWSER_MODEL.wasmDtype,
+                    progress_callback: handleHFAutoModelProgress
+                });
+                HF_BROWSER_MODEL = { ...HF_BROWSER_MODEL, id, name: id.split('/').pop().replace(/-ONNX$/i, '') };
+                OphthalmicModels.success('local', id);
+                break;
+            } catch (error) { lastError = error; }
+        }
+        if (!hfBrowserGenerator) throw lastError;
+        setHFAutoModelStatus({
+            state: 'ready',
+            message: `${HF_BROWSER_MODEL.name} is cached and ready on ${hfBrowserModelDevice}.`,
+            progress: 100,
+            icon: 'check_circle'
+        });
+        return hfBrowserGenerator;
+    })().catch(error => {
+        hfBrowserModelPromise = null;
+        setHFAutoModelStatus({
+            state: 'fallback',
+            message: 'This device cannot load the local model. Automatic clinical generation remains available.',
+            progress: 100,
+            icon: 'offline_bolt'
+        });
+        console.warn('[HF Med Auto] Browser model unavailable:', error?.message || error);
+        throw error;
     });
+    return hfBrowserModelPromise;
+}
+
+function initHuggingFaceAutoModel() {
+    try { localStorage.removeItem('hfApiToken'); } catch { /* storage unavailable */ }
+    const update = () => {
+        const configured = Boolean(document.getElementById('hf-med-file').files[0] || document.getElementById('hf-med-token').value.trim());
+        setHFAutoModelStatus({ state: 'ready', icon: 'memory', progress: 0, message: configured
+            ? 'MedGemma 2 E4B will load when you generate.'
+            : 'Compact mode until a MedGemma file or read token is supplied.' });
+    };
+    document.getElementById('hf-med-file').addEventListener('change', update);
+    document.getElementById('hf-med-token').addEventListener('input', update);
+    update();
 }
 
 function initGenerationSourceSelector() {
+    const preferred = localStorage.getItem('ophthalmic-generation-source');
+    const choice = ['qwen','gemini','openai','web-llm'].includes(preferred) ? preferred
+        : 'qwen';
+    const selected = document.querySelector(`input[name="generation-source"][value="${choice}"]`);
+    if (selected) selected.checked = true;
     document.querySelectorAll('input[name="generation-source"]').forEach(input => {
-        input.addEventListener('change', updateGenerationSourceUI);
+        input.addEventListener('change', () => {
+            localStorage.setItem('ophthalmic-generation-source', input.value);
+            updateGenerationSourceUI();
+        });
     });
     updateGenerationSourceUI();
 }
@@ -1807,7 +1911,12 @@ function openLibraryIDB() {
     });
 }
 
+function keepLibraryItem(item) {
+    return !(/^daily_\d{8}$/.test(item?.id) && /^Ophthalmology Evidence Radar\b/i.test(item.title || item.data?.title || ''));
+}
+
 async function saveLibraryToIDB(library) {
+    if (library.some(item => !keepLibraryItem(item))) library = library.filter(keepLibraryItem);
     healSavedInfographicLibrary(library);
     _libraryCache = library;
     updateTodayInfographicBadge(library);
@@ -1825,7 +1934,7 @@ async function saveLibraryToIDB(library) {
         syncLibraryToServer();
     } catch (err) {
         console.error('Failed to save library to IndexedDB:', err);
-        try { saveLibraryToIDB(library); } catch(e2) {}
+        try { localStorage.setItem(LIBRARY_KEY, JSON.stringify(library)); } catch { /* retain in memory */ }
     }
 }
 
@@ -1837,9 +1946,10 @@ async function loadLibraryFromIDB() {
         const result = await new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = rej; });
         db.close();
         if (result && result.data) {
-            _libraryCache = result.data;
+            _libraryCache = result.data.filter(keepLibraryItem);
+            if (_libraryCache.length !== result.data.length) await saveLibraryToIDB(_libraryCache);
             try { localStorage.removeItem(LIBRARY_KEY); } catch(e) {}
-            return result.data;
+            return _libraryCache;
         }
     } catch (err) {
         console.error('Failed to load library from IndexedDB:', err);
@@ -1908,7 +2018,7 @@ function isGitHubPages() {
 }
 
 async function safeFetch(url, options = {}) {
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         const path = String(url || '').replace(/^\//, '');
         if (path.startsWith('api/library/list')) {
             const items = await fetchLibraryFromStatic();
@@ -2032,6 +2142,7 @@ async function uploadItemsToServerLibrary(items) {
 
 // Fetch library from static JSON file (for GitHub Pages)
 async function fetchLibraryFromStatic() {
+    if (window.OphthalmicPortable) return structuredClone(window.OphthalmicPortable.library);
     try {
         // Try fetching the pre-generated library index
         const response = await fetch('library-index.json');
@@ -2054,6 +2165,14 @@ function getChapters() {
     return DEFAULT_CHAPTERS;
 }
 
+/** Timestamp for sorting library items; never NaN (missing/invalid dates sort as oldest). */
+function itemTime(item, preferCommunityDate = false) {
+    if (!item) return 0;
+    const raw = preferCommunityDate ? (item.communityDate || item.date) : item.date;
+    const t = new Date(raw).getTime();
+    return Number.isFinite(t) ? t : 0;
+}
+
 // Helper: Reassign Sequential IDs 
 // Newest item = HIGHEST number (library.length), Oldest = 1
 // Called after any addition or deletion to ensure no gaps or duplicates
@@ -2061,7 +2180,7 @@ function reassignSequentialIds(library) {
     if (!library || library.length === 0) return false;
 
     // Sort by date ASCENDING (oldest first gets #1)
-    const sortedByDate = [...library].sort((a, b) => new Date(a.date) - new Date(b.date));
+    const sortedByDate = [...library].sort((a, b) => itemTime(a) - itemTime(b));
 
     let modified = false;
     const totalCount = library.length;
@@ -2857,7 +2976,7 @@ let _serverSyncTimer = null;
 let _serverSyncRetryCount = 0;
 
 function serverSyncIsAvailable() {
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         console.log("Native mobile app detected - server sync disabled; library is kept in local IndexedDB.");
         return false;
     }
@@ -2928,6 +3047,12 @@ function setupKnowledgeBase() {
     const saveBtn = document.getElementById('save-btn');
     const libraryBtn = document.getElementById('library-btn');
     const libraryBtnEmpty = document.getElementById('library-btn-empty');
+    document.getElementById('desk-create')?.addEventListener('click', () => {
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar.classList.contains('collapsed')) document.getElementById('sidebar-toggle')?.click();
+        topicInput.focus();
+        topicInput.scrollIntoView({ block: 'center' });
+    });
     const modal = document.getElementById('library-modal');
     const closeBtn = document.getElementById('close-modal-btn');
     const listContainer = document.getElementById('saved-items-list');
@@ -3061,7 +3186,7 @@ function setupKnowledgeBase() {
 
     async function loadServerLibraryManager({ announce = false } = {}) {
         if (!serverItemsContainer) return;
-        if (isCapacitorNativeApp()) {
+        if (window.OphthalmicPortable || isCapacitorNativeApp()) {
             setServerManagerStatus('Server management is available in the hosted or local web app.', 'error');
             serverItems = [];
             renderServerLibraryManager();
@@ -3827,7 +3952,7 @@ function setupKnowledgeBase() {
 
                 if (addedCount > 0 || updatedCount > 0 || assignSequentialIds(localLibrary)) {
                     // Sort by date desc
-                    localLibrary.sort((a, b) => new Date(b.date) - new Date(a.date));
+                    localLibrary.sort((a, b) => itemTime(b) - itemTime(a));
                     saveLibraryToIDB(localLibrary);
                     renderLibraryList();
                     // The Home badge is a day-wide count, not just this sync's
@@ -4314,13 +4439,15 @@ function setupKnowledgeBase() {
             let changedCount = 0;
             const changes = [];
 
+            const pendingAssignments = [];
+
             library.forEach(item => {
                 // Only auto-chapterize if currently uncategorized
                 if (item.chapterId === 'uncategorized' || !item.chapterId) {
                     const detectedChapter = autoDetectChapter(item.title);
                     if (detectedChapter !== 'uncategorized') {
-                        const oldChapter = item.chapterId || 'uncategorized';
-                        setInfographicCategory(item, detectedChapter, 'auto');
+                        // Defer the change until the user confirms (Cancel must leave the library untouched)
+                        pendingAssignments.push([item, detectedChapter]);
                         changedCount++;
 
                         // Get chapter name for display
@@ -4349,6 +4476,7 @@ function setupKnowledgeBase() {
             msg += '\n\nApply these changes?';
 
             if (confirm(msg)) {
+                pendingAssignments.forEach(([item, chapterId]) => setInfographicCategory(item, chapterId, 'auto'));
                 saveLibraryToIDB(library);
                 alert(`✅ ${changedCount} item(s) auto-chapterized!`);
                 renderLibraryList();
@@ -4860,9 +4988,9 @@ function setupKnowledgeBase() {
         // View infographic buttons
         cfBody.querySelectorAll('.cf-view-btn').forEach(btn => {
             btn.addEventListener('click', () => {
-                const itemId = parseInt(btn.dataset.itemId);
+                const itemId = btn.dataset.itemId;
                 const lib = getLibraryCache();
-                const found = lib.find(i => i.id === itemId);
+                const found = lib.find(i => String(i.id) === itemId);
                 if (found && found.data) {
                     if (found.chapterId) found.data.chapterId = found.chapterId;
                     renderInfographic(found.data);
@@ -4998,13 +5126,13 @@ function setupKnowledgeBase() {
 
         // 3. Apply Sorting
         if (currentSortMode === 'date') {
-            filteredLibrary.sort((a, b) => new Date(b.communityDate || b.date) - new Date(a.communityDate || a.date));
+            filteredLibrary.sort((a, b) => itemTime(b, true) - itemTime(a, true));
         } else if (currentSortMode === 'read') {
             filteredLibrary.sort((a, b) => {
                 const aVal = a.read ? 1 : 0;
                 const bVal = b.read ? 1 : 0;
                 if (aVal !== bVal) return aVal - bVal; // Unread (0) before Read (1)
-                return new Date(b.communityDate || b.date) - new Date(a.communityDate || a.date);
+                return itemTime(b, true) - itemTime(a, true);
             });
         } else if (currentSortMode === 'name') {
             filteredLibrary.sort((a, b) => {
@@ -5019,14 +5147,14 @@ function setupKnowledgeBase() {
                 const idxB = chapterOrder.get(b.chapterId) ?? 999;
                 if (idxA !== idxB) return idxA - idxB;
                 // Secondary sort by date
-                return new Date(b.date) - new Date(a.date);
+                return itemTime(b) - itemTime(a);
             });
         } else if (currentSortMode === 'vip') {
             filteredLibrary.sort((a, b) => {
                 const aBookmarked = a.bookmarked ? 1 : 0;
                 const bBookmarked = b.bookmarked ? 1 : 0;
                 if (bBookmarked !== aBookmarked) return bBookmarked - aBookmarked;
-                return new Date(b.date) - new Date(a.date);
+                return itemTime(b) - itemTime(a);
             });
         }
 
@@ -5086,16 +5214,16 @@ function setupKnowledgeBase() {
             <div class="toolbar-row" style="display: flex; gap: 10px; width: 100%; margin-bottom: 10px;">
                 <div class="search-wrapper" style="flex: 1; position: relative;">
                     <span class="material-symbols-rounded" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 1.2rem;">search</span>
-                    <input type="text" id="library-search" placeholder="Search saved infographics..." value="${currentSearchTerm}" 
+                    <input type="text" id="library-search" aria-label="Search saved infographics" placeholder="Search your library" value="${escapeHtml(currentSearchTerm)}"
                         style="width: 100%; padding: 8px 30px 8px 35px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 0.9rem;">
                     ${currentSearchTerm ? `
-                        <button id="clear-search-btn" style="position: absolute; right: 5px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; color: #94a3b8; padding: 2px; display: flex;">
+                        <button id="clear-search-btn" aria-label="Clear search" style="position: absolute; right: 5px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; color: #94a3b8; padding: 2px; display: flex;">
                             <span class="material-symbols-rounded" style="font-size: 1.2rem;">close</span>
                         </button>
                     ` : ''}
                 </div>
                 <div class="sort-wrapper">
-                    <select id="sort-select" style="padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 0.9rem; background-color: white; cursor: pointer;">
+                    <select id="sort-select" aria-label="Sort infographics" style="padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 0.9rem; background-color: white; cursor: pointer;">
                         <option value="date" ${currentSortMode === 'date' ? 'selected' : ''}>Sort by Date Added</option>
                         <option value="name" ${currentSortMode === 'name' ? 'selected' : ''}>Sort by Name</option>
                         <option value="read" ${currentSortMode === 'read' ? 'selected' : ''}>Sort by Read/Unread</option>
@@ -5104,7 +5232,7 @@ function setupKnowledgeBase() {
                     </select>
                 </div>
                 <div class="content-filter-wrapper">
-                    <select id="content-type-filter" style="padding: 8px 10px; border: 1px solid ${currentContentFilter !== 'all' ? '#8b5cf6' : '#e2e8f0'}; border-radius: 6px; font-size: 0.9rem; background-color: ${currentContentFilter !== 'all' ? '#f5f3ff' : 'white'}; cursor: pointer; color: ${currentContentFilter !== 'all' ? '#6d28d9' : 'inherit'}; font-weight: ${currentContentFilter !== 'all' ? '600' : 'normal'};">
+                    <select id="content-type-filter" aria-label="Filter by content type" style="padding: 8px 10px; border: 1px solid ${currentContentFilter !== 'all' ? '#8b5cf6' : '#e2e8f0'}; border-radius: 6px; font-size: 0.9rem; background-color: ${currentContentFilter !== 'all' ? '#f5f3ff' : 'white'}; cursor: pointer; color: ${currentContentFilter !== 'all' ? '#6d28d9' : 'inherit'}; font-weight: ${currentContentFilter !== 'all' ? '600' : 'normal'};">
                         ${CONTENT_TYPE_FILTERS.map(f => `<option value="${f.id}" ${currentContentFilter === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
                     </select>
                 </div>
@@ -5158,13 +5286,14 @@ function setupKnowledgeBase() {
         const searchInput = toolbar.querySelector('#library-search');
         if (searchInput) {
             searchInput.addEventListener('input', (e) => {
+                const caret = e.target.selectionStart;
                 currentSearchTerm = e.target.value;
                 renderLibraryList();
                 // Restore focus after re-render
                 const newInput = modal.querySelector('#library-search');
                 if (newInput) {
                     newInput.focus();
-                    newInput.setSelectionRange(newInput.value.length, newInput.value.length);
+                    newInput.setSelectionRange(caret, caret);
                 }
             });
         }
@@ -5489,7 +5618,7 @@ function setupKnowledgeBase() {
         if (filteredLibrary.length === 0) {
             emptyMsg.style.display = 'flex';
             emptyMsg.innerHTML = currentSearchTerm
-                ? `<p>No results found for "${currentSearchTerm}"</p>`
+                ? `<p>No results found for "${escapeHtml(currentSearchTerm)}"</p>`
                 : `<div class="empty-icon-container"><span class="material-symbols-rounded">folder_open</span></div><h3>No Saved Infographics</h3><p>Generate an infographic and click "Save" to build your knowledge base.</p>`;
             listContainer.style.display = 'none';
         } else {
@@ -5509,7 +5638,7 @@ function setupKnowledgeBase() {
                 const hashtagTitle = isNewlyImported ? 'Newly synced' : (isChapterUpdated ? 'Chapter updated' : '');
 
                 const lastOpenedId = localStorage.getItem('opth_last_opened_infograph_id');
-                const isLastOpened = lastOpenedId && item.id === parseInt(lastOpenedId);
+                const isLastOpened = lastOpenedId && String(item.id) === lastOpenedId;
 
                 const el = document.createElement('div');
                 el.className = `saved-item ${isSelected ? 'selected' : ''} ${isNew ? 'newly-imported' : ''} ${isLastOpened ? 'last-opened-highlight' : ''}`;
@@ -5538,7 +5667,7 @@ function setupKnowledgeBase() {
                         <button class="btn-small btn-rename" data-id="${item.id}" title="Rename">
                             <span class="material-symbols-rounded" style="font-size: 1rem;">edit</span>
                         </button>
-                        <button class="btn-small btn-load" data-id="${item.id}">Load</button>
+                        <button class="btn-small btn-load" data-id="${item.id}">Open</button>
                         <button class="btn-small btn-delete" data-id="${item.id}" title="Delete">
                             <span class="material-symbols-rounded" style="font-size: 1.2rem;">delete</span>
                         </button>
@@ -5550,11 +5679,13 @@ function setupKnowledgeBase() {
             // Checkbox handlers
             listContainer.querySelectorAll('.item-checkbox').forEach(cb => {
                 cb.addEventListener('change', (e) => {
-                    const id = parseInt(e.target.dataset.id);
+                    const id = e.currentTarget.dataset.id;
+                    const item = library.find(i => String(i.id) === id);
+                    if (!item) return;
                     if (e.target.checked) {
-                        selectedItems.add(id);
+                        selectedItems.add(item.id);
                     } else {
-                        selectedItems.delete(id);
+                        selectedItems.delete(item.id);
                     }
                     renderLibraryList(); // Re-render to update selected styling if needed, or just update class
                     updateExportButtonVisibility();
@@ -5565,8 +5696,8 @@ function setupKnowledgeBase() {
             listContainer.querySelectorAll('.btn-bookmark').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const button = e.target.closest('.btn-bookmark');
-                    const id = parseInt(button.dataset.id);
-                    const targetItem = library.find(i => i.id === id);
+                    const id = button.dataset.id;
+                    const targetItem = library.find(i => String(i.id) === id);
                     if (targetItem) {
                         targetItem.bookmarked = !targetItem.bookmarked;
                         saveLibraryToIDB(library);
@@ -5579,8 +5710,8 @@ function setupKnowledgeBase() {
             listContainer.querySelectorAll('.btn-read-toggle').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const button = e.target.closest('.btn-read-toggle');
-                    const id = parseInt(button.dataset.id);
-                    const targetItem = library.find(i => i.id === id);
+                    const id = button.dataset.id;
+                    const targetItem = library.find(i => String(i.id) === id);
                     if (targetItem) {
                         targetItem.read = !targetItem.read;
                         saveLibraryToIDB(library);
@@ -5593,8 +5724,8 @@ function setupKnowledgeBase() {
             listContainer.querySelectorAll('.btn-rename').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const button = e.target.closest('.btn-rename');
-                    const id = parseInt(button.dataset.id);
-                    const targetItem = library.find(i => i.id === id);
+                    const id = button.dataset.id;
+                    const targetItem = library.find(i => String(i.id) === id);
 
                     if (targetItem) {
                         // No password required - any user can rename in their own library
@@ -5618,10 +5749,10 @@ function setupKnowledgeBase() {
             // Load handlers
             listContainer.querySelectorAll('.btn-load').forEach(btn => {
                 btn.addEventListener('click', (e) => {
-                    const id = parseInt(e.target.dataset.id);
+                    const id = e.currentTarget.dataset.id;
                     // Always read fresh from localStorage to get latest chapterId
                     const freshLibrary = getLibraryCache();
-                    const targetItem = freshLibrary.find(i => i.id === id);
+                    const targetItem = freshLibrary.find(i => String(i.id) === id);
                     if (targetItem) {
                         // Highlight as last opened
                         localStorage.setItem('opth_last_opened_infograph_id', id);
@@ -5631,7 +5762,7 @@ function setupKnowledgeBase() {
                             targetItem.read = true;
                             saveLibraryToIDB(freshLibrary);
                         }
-                        if (!targetItem.data || (typeof targetItem.data === 'object' && !targetItem.data.sections)) {
+                        if (!targetItem.data) {
                             // Data is missing or corrupt - show resubmission prompt
                             const authorInfo = targetItem.communityAuthor
                                 ? `\n\nOriginal author: ${targetItem.communityAuthor}`
@@ -5641,21 +5772,14 @@ function setupKnowledgeBase() {
                                 `The infographic data is missing or corrupted and cannot be displayed.${authorInfo}\n\n` +
                                 `Please contact the original uploader and ask them to resubmit this infographic to the Community Hub.`
                             );
+                            return;
                         }
                         // Force-sync the library's chapterId into data so the tag renders correctly
-                        if (targetItem.data && targetItem.chapterId) {
+                        if (typeof targetItem.data === 'object' && targetItem.data && targetItem.chapterId) {
                             targetItem.data.chapterId = targetItem.chapterId;
                         }
                         clinicalImages = [];
                         currentInfographicData = targetItem.data;
-                        if (!currentInfographicData.clinicalImages) {
-                            loadClinicalImagesFromIDB(currentInfographicData.title).then(imgs => {
-                                clinicalImages = imgs || [];
-                                if (imgs && imgs.length) currentInfographicData.clinicalImages = imgs;
-                            });
-                        } else {
-                            clinicalImages = currentInfographicData.clinicalImages;
-                        }
                         renderInfographic(targetItem.data);
                         modal.classList.remove('active');
                     }
@@ -5666,8 +5790,7 @@ function setupKnowledgeBase() {
             listContainer.querySelectorAll('.btn-delete').forEach(btn => {
                 btn.addEventListener('click', async (e) => {
                     const button = e.target.closest('.btn-delete');
-                    const id = parseInt(button.dataset.id);
-                    const itemToDelete = library.find(i => i.id === id);
+                    const id = button.dataset.id;
 
                     // Delete handlers
                     // Allow any user to delete from their own library (Local Only)
@@ -5675,7 +5798,7 @@ function setupKnowledgeBase() {
                     const confirmMsg = 'Remove this item from your library?';
 
                     if (confirm(confirmMsg)) {
-                        const newLibrary = library.filter(i => i.id !== id);
+                        const newLibrary = library.filter(i => String(i.id) !== id);
 
                         // Reassign sequential IDs after deletion (no gaps)
                         reassignSequentialIds(newLibrary);
@@ -6131,9 +6254,9 @@ function setupKnowledgeBase() {
             // Attach click handlers for "View Infographic" buttons
             body.querySelectorAll('.view-redflag-infographic').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    const itemId = parseInt(btn.dataset.itemId);
+                    const itemId = btn.dataset.itemId;
                     const lib = getLibraryCache();
-                    const found = lib.find(i => i.id === itemId);
+                    const found = lib.find(i => String(i.id) === itemId);
                     if (found && found.data) {
                         // Sync library chapterId into data for correct tag rendering
                         if (found.chapterId) found.data.chapterId = found.chapterId;
@@ -6708,7 +6831,7 @@ function setupFTPServer() {
 
     if (!ftpBtn || !ftpModal) return;
 
-    if (isCapacitorNativeApp()) {
+    if (window.OphthalmicPortable || isCapacitorNativeApp()) {
         ftpBtn.style.display = 'none';
         return;
     }
@@ -6782,8 +6905,9 @@ function setupFTPServer() {
                     </div>
                     <p class="ftp-info">Connect with any FTP client using:</p>
                     <code>ftp://${result.host || 'your-ip'}:${result.port}</code>
-                    <p class="ftp-info">Username: <strong>ophthalmics</strong></p>
-                    <p class="ftp-info">Password: <strong>157108</strong></p>
+                    <p class="ftp-info">Username: <strong>${escapeHtml(result.username || '(see server console)')}</strong></p>
+                    <p class="ftp-info">Password: <strong>${escapeHtml(result.password || '(see server console)')}</strong></p>
+                    <p class="ftp-info">Access is read-only and limited to the library folder.</p>
                 `;
             } else {
                 statusEl.innerHTML = `
@@ -6817,7 +6941,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     restoreTodayInfographicBadge();
     await initGeminiApiKeys();
     initGenerationSourceSelector();
-    initHuggingFaceToken();
+    initHuggingFaceAutoModel();
     initTopicDefault();
     await initLibraryCache();
     // Permanently repair older saved records once, so their next render,
@@ -7696,10 +7820,25 @@ function setLoading(isLoading) {
     }
 }
 
-function showGeneratedInfographic(data) {
+function showGeneratedInfographic(data, newlyGenerated = false) {
+    if (newlyGenerated) data.webPhotoConsent = document.getElementById('compose-photos').checked;
     currentInfographicData = data;
     renderInfographic(data);
 }
+
+// Ophthalmic Pulse publishes a validated infographic as a regular library data
+// object. A DOM event keeps the standalone portal script decoupled from this
+// module while still opening the item in the full infographic workspace.
+document.addEventListener('ophthalmic:open-infographic', event => {
+    const data = event?.detail?.data;
+    if (!data || !Array.isArray(data.sections)) {
+        showToast('The daily infographic is incomplete. Please wait for the next successful refresh.', 'error');
+        return;
+    }
+    clinicalImages = Array.isArray(data.clinicalImages) ? data.clinicalImages : [];
+    showGeneratedInfographic(data);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+});
 
 generateBtn.addEventListener('click', async () => {
     if (window.OphthalmicMobileBilling && !window.OphthalmicMobileBilling.requireAccess('generate')) {
@@ -7709,6 +7848,14 @@ generateBtn.addEventListener('click', async () => {
     const openaiKey = openaiKeyInput.value.trim();
     const generationSource = getSelectedGenerationSource();
     const topic = topicInput.value.trim();
+
+    const qwenKey = document.getElementById('qwen-api-key');
+    if (generationSource === 'qwen' && !qwenKey.value.trim()) {
+        qwenKey.closest('details').open = true;
+        qwenKey.focus();
+        showToast('Enter an OpenRouter key for Qwen 4, or choose another generation source.', 'warning');
+        return;
+    }
 
     if (generationSource === 'gemini' && !getGeminiApiKeyRotation().length) {
         alert('Please add a Gemini API key or switch Generation Source to Web LLM');
@@ -7737,19 +7884,25 @@ generateBtn.addEventListener('click', async () => {
     }
 
     if (generationSource === 'web-llm') {
-        // Generate end-to-end in the app; never send users to a manual prompt
-        // or JSON-paste step. If HF is unavailable, use the Gemini key pool.
+        const medicalRequested = Boolean(document.getElementById('hf-med-file').files[0] || document.getElementById('hf-med-token').value.trim());
         setLoading(true);
         try {
             const hfData = await generateInfographicWithHuggingFace(combinedInput);
-            showGeneratedInfographic(hfData);
+            showGeneratedInfographic(hfData, true);
         } catch (hfError) {
-            console.error('Hugging Face generation error:', hfError);
+            if (medicalRequested) {
+                const message = hfError instanceof RangeError ? hfError.message : 'MedGemma could not finish. Check WebGPU support, model access and available memory, or clear the file and token for compact mode.';
+                setHFAutoModelStatus({ state: 'error', message, icon: 'error' });
+                showToast(message, 'error');
+                document.querySelector('.engine-drawer').open = true;
+                outputContainer.innerHTML = `<div class="error-container" role="alert"><h3>MedGemma generation stopped</h3><p>${escapeHtml(message)}</p></div>`;
+                return;
+            }
+            console.error('Compact generation error:', hfError);
             try {
-                if (!getGeminiApiKeyRotation().length) throw hfError;
-                showToast('HF MED LLM is unavailable. Automatically trying the Gemini key pool…', 'warning');
-                const data = await generateInfographicDataWithKeyRotation(combinedInput);
-                showGeneratedInfographic(data);
+                showToast('The local model is unavailable. Completing with the keyless clinical fallback…', 'warning');
+                const fallbackData = await buildKeylessHFMedicalInfographic(combinedInput, '');
+                showGeneratedInfographic(fallbackData, true);
             } catch (fallbackError) {
                 const message = fallbackError?.message || hfError?.message || 'No configured model could generate this infographic.';
                 outputContainer.classList.remove('empty-state');
@@ -7758,9 +7911,9 @@ generateBtn.addEventListener('click', async () => {
                         <span class="material-symbols-rounded error-icon">error</span>
                         <h3>Generation unavailable</h3>
                         <p>${escapeHtml(message)}</p>
-                        <p class="error-hint">Add a Hugging Face token or select a working Gemini key, then try again. No manual prompt or JSON step is required.</p>
+                        <p class="error-hint">Check the connection used for evidence lookup and try again. No key or token is required.</p>
                     </div>`;
-                showToast('Automatic generation could not reach a configured model.', 'error');
+                showToast('Automatic keyless generation could not complete.', 'error');
             }
         } finally {
             setLoading(false);
@@ -7772,9 +7925,11 @@ generateBtn.addEventListener('click', async () => {
 
     try {
         let data;
-        if (generationSource === 'openai') {
+        if (generationSource === 'qwen') {
+            data = await generateChatInfographic(qwenKey.value.trim(), combinedInput, 'qwen');
+        } else if (generationSource === 'openai') {
             try {
-                data = await generateInfographicDataOpenAI(openaiKey, combinedInput);
+                data = await generateChatInfographic(openaiKey, combinedInput, 'openai');
             } catch (openaiErr) {
                 console.warn('OpenAI generation failed:', openaiErr.message);
                 if (getGeminiApiKeyRotation().length) {
@@ -7791,7 +7946,7 @@ generateBtn.addEventListener('click', async () => {
         if (data && !data.generationPrompt) {
             data.generationPrompt = combinedInput;
         }
-        showGeneratedInfographic(data);
+        showGeneratedInfographic(data, true);
     } catch (error) {
         if (generationSource === 'gemini' && isGeminiRateLimitError(error)) {
             console.info('Gemini generation paused by the project quota:', getGeminiErrorMessage(error));
@@ -7941,6 +8096,20 @@ function buildCitationSearchQuery(topic, sectionTitle, includeSection = true) {
     return [...topicTokens, ...sectionTokens].join(' ').trim();
 }
 
+function isReferenceTopicallyRelevant(title, topic) {
+    const generic = new Set([
+        'auto', 'clinical', 'complete', 'comprehensive', 'evidence', 'evaluation',
+        'angle', 'guide', 'guideline', 'history', 'journal', 'management', 'medical',
+        'open', 'ophthalmic', 'ophthalmology', 'primary', 'review', 'study', 'today', 'trendy'
+    ]);
+    const topicTokens = String(topic || '').toLowerCase().replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/).filter(token => token.length >= 4 && !generic.has(token));
+    if (!topicTokens.length) return true;
+    const normalizedTitle = ` ${String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+    return topicTokens.some(token => normalizedTitle.includes(` ${token} `)
+        || (token.length >= 6 && normalizedTitle.includes(` ${token.slice(0, -1)}`)));
+}
+
 async function findOpenAlexReference(topic, sectionTitle) {
     const query = buildCitationSearchQuery(topic, sectionTitle);
     if (!query || typeof fetch !== 'function') return null;
@@ -7957,6 +8126,7 @@ async function findOpenAlexReference(topic, sectionTitle) {
         }
         const work = (await response.json())?.results?.[0];
         if (!work?.title) return null;
+        if (!isReferenceTopicallyRelevant(work.title, topic)) return null;
         const authorNames = (work.authorships || []).map(a => a?.author?.display_name).filter(Boolean);
         const authorText = authorNames.length > 3 ? `${authorNames.slice(0, 3).join(', ')}, et al.` : authorNames.join(', ');
         const journal = work.primary_location?.source?.display_name || '';
@@ -8022,6 +8192,7 @@ async function findEuropePmcReference(topic, sectionTitle) {
         const firstResult = await fetchResult(query);
         const work = firstResult || (canUseEuropePmcProxy() ? await fetchResult(buildCitationSearchQuery(topic, '', false)) : null);
         if (!work?.title) return null;
+        if (!isReferenceTopicallyRelevant(work.title, topic)) return null;
         const citation = [work.authorString, work.title, getEuropePmcJournalTitle(work), work.pubYear].filter(Boolean).join('. ');
         const url = normalizeCitationUrl(work.doi)
             || (work.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${work.pmid}/` : '')
@@ -8051,6 +8222,7 @@ async function findCrossrefReference(topic, sectionTitle) {
         const work = (await response.json())?.message?.items?.[0];
         const title = Array.isArray(work?.title) ? work.title[0] : work?.title;
         if (!title || !work?.DOI) return null;
+        if (!isReferenceTopicallyRelevant(title, topic)) return null;
         const authors = (work.author || []).map(author => [author.given, author.family].filter(Boolean).join(' ')).filter(Boolean);
         const authorText = authors.length > 3 ? `${authors.slice(0, 3).join(', ')}, et al.` : authors.join(', ');
         const journal = Array.isArray(work['container-title']) ? work['container-title'][0] : work['container-title'];
@@ -8156,69 +8328,226 @@ async function copyTextToClipboard(text) {
     }
 }
 
-/**
- * Generate an infographic via the Hugging Face Inference API using the
- * EYE-Llama ophthalmology LLM first, then reputable medical LLM fallbacks.
- * @param {string} topic - user topic/text
- * @returns {Promise<Object>} parsed infographic data
- */
-async function generateInfographicWithHuggingFace(topic) {
-    const token = (localStorage.getItem(HF_TOKEN_STORAGE) || '').trim();
-    if (!token) throw new Error('HF MED LLM needs a Hugging Face token to run in-app.');
+function withHFAutoDeadline(promise, milliseconds, message) {
+    let timer;
+    const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), milliseconds);
+    });
+    return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
 
-    const systemPrompt = buildWebLLMInfographicPrompt(topic);
-    let lastError = null;
+function getHFAutoTopicLabel(input) {
+    const firstLine = String(input || 'Ophthalmology topic')
+        .split(/\n|=== REFERENCE MATERIALS ===/)[0]
+        .replace(/\s+/g, ' ')
+        .trim();
+    return (firstLine || 'Ophthalmology topic').slice(0, 120);
+}
 
-    for (const model of HF_MEDICAL_MODELS) {
-        try {
-            console.log(`Hugging Face: trying ${model.id} (${model.name})`);
-            const resp = await fetchWithRetry(`${HF_INFERENCE_URL}/${model.id}/v1/chat/completions`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({
-                    model: model.id,
-                    messages: [
-                        { role: 'system', content: systemPrompt },
-                        { role: 'user', content: 'Generate the infographic poster for the topic above.' }
-                    ],
-                    temperature: 0.7,
-                    max_tokens: 8192
-                })
-            });
+function cleanHFAutoSynthesis(value, prompt = '') {
+    let text = String(value || '').trim();
+    if (prompt && text.startsWith(prompt)) text = text.slice(prompt.length).trim();
+    return text
+        .replace(/<\|(?:im_start|im_end|endoftext)\|>/g, ' ')
+        .replace(/^(?:assistant|answer)\s*:\s*/i, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+        .slice(0, 1800);
+}
 
-            if (!resp.ok) {
-                const errBody = await resp.json().catch(() => ({}));
-                lastError = new Error(errBody?.error?.message || `HTTP ${resp.status}`);
-                lastError.status = resp.status;
-                console.warn(`HF model ${model.id} unavailable (${resp.status}):`, lastError.message);
-                continue; // token/model access issue - try the next model
-            }
+async function generateHFAutoClinicalSynthesis(topic) {
+    const generator = await withHFAutoDeadline(
+        loadHFAutoModel(),
+        HF_AUTO_MODEL_WAIT_MS,
+        'The on-device model is still downloading.'
+    );
+    const topicLabel = getHFAutoTopicLabel(topic);
+    const prompt = `You are an ophthalmology education assistant. Create a concise, high-level study outline about "${topicLabel}". Avoid patient-specific advice, exact drug doses, and unsupported numerical claims. Return exactly six short labelled lines: OVERVIEW, FEATURES, INVESTIGATIONS, DIFFERENTIALS, MANAGEMENT, RED FLAGS.`;
+    setHFAutoModelStatus({ state: 'ready', message: 'Generating a private on-device clinical synthesis…', progress: 100, icon: 'neurology', spinning: true });
+    const output = await withHFAutoDeadline(generator(prompt, {
+        max_new_tokens: 240,
+        do_sample: false,
+        repetition_penalty: 1.12,
+        return_full_text: false
+    }), 32000, 'The on-device synthesis took too long.');
+    const generatedText = Array.isArray(output) ? output[0]?.generated_text : output?.generated_text;
+    const synthesis = cleanHFAutoSynthesis(generatedText, prompt);
+    if (!synthesis) throw new Error('The on-device model returned no usable text.');
+    setHFAutoModelStatus({ state: 'ready', message: `${HF_BROWSER_MODEL.name} generated the clinical synthesis locally.`, progress: 100, icon: 'check_circle' });
+    return synthesis;
+}
 
-            const data = await resp.json();
-            const text = data?.choices?.[0]?.message?.content || '';
-            if (!text) {
-                lastError = new Error('Empty response from model');
-                console.warn(`HF model ${model.id} returned empty content`);
-                continue;
-            }
-
-            const parsed = parseInfographicJsonResponse(text);
-            normalizeInfographicTables(parsed, { rejectIndexOnly: true });
-            parsed.generationPrompt = topic;
-            parsed.generatedWith = `Hugging Face ${model.name} (${model.id})`;
-            await ensureSectionCitations(parsed, topic);
-            console.log(`Hugging Face: ${model.name} generated successfully`);
-            return parsed;
-        } catch (err) {
-            lastError = err;
-            console.warn(`HF model ${model.id} threw:`, err.message);
+function getHFAutoClinicalProfile(topic) {
+    const text = String(topic || '').toLowerCase();
+    const profiles = [
+        {
+            pattern: /retina|macula|vitre|choroid|diabetic retin|amd|retinal detach|uveitis/,
+            focus: 'Posterior-segment localization, macular status, retinal perfusion and vitreoretinal relationships.',
+            examinations: ['Visual acuity and Amsler symptoms', 'Pupils and anterior segment', 'Dilated stereoscopic fundus examination', 'Peripheral retinal examination when clinically appropriate'],
+            investigations: ['Colour fundus photography', 'Macular OCT with layer-by-layer review', 'OCT angiography or fluorescein angiography when vascular detail changes management', 'B-scan ultrasound when media opacity limits visualization'],
+            differentials: ['Vascular', 'Inflammatory or infectious', 'Degenerative or dystrophic', 'Tractional, rhegmatogenous or exudative', 'Neoplastic or masquerade']
+        },
+        {
+            pattern: /glaucoma|ocular hypertension|intraocular pressure|angle closure/,
+            focus: 'Optic-nerve structure, visual function, intraocular pressure and anterior-chamber angle.',
+            examinations: ['Repeatable applanation tonometry', 'Gonioscopy', 'Optic-disc and retinal nerve-fibre assessment', 'Central corneal thickness and relevant anterior-segment examination'],
+            investigations: ['Optic nerve/RNFL OCT', 'Standard automated perimetry', 'Disc photography for longitudinal comparison', 'AS-OCT or UBM for selected angle and ciliary-body questions'],
+            differentials: ['Primary open-angle mechanisms', 'Angle-closure mechanisms', 'Secondary pressure elevation', 'Glaucoma suspects and physiologic cupping', 'Non-glaucomatous optic neuropathy']
+        },
+        {
+            pattern: /cornea|kerat|ocular surface|dry eye|refractive|lasik|smile|cataract|lens/,
+            focus: 'Anterior-segment morphology, ocular-surface integrity, optical quality and lens status.',
+            examinations: ['Visual acuity and refraction', 'Slit-lamp examination with staining when appropriate', 'Tear-film and lid assessment', 'Anterior-chamber, iris and lens assessment'],
+            investigations: ['Slit-lamp photography', 'Corneal topography or tomography', 'Pachymetry and endothelial assessment when indicated', 'AS-OCT or UBM for selected structural questions'],
+            differentials: ['Infectious', 'Inflammatory or immune-mediated', 'Degenerative or dystrophic', 'Ectatic or refractive', 'Toxic, traumatic or postoperative']
+        },
+        {
+            pattern: /strab|ambly|paediatric|pediatric|child|myopia/,
+            focus: 'Age-appropriate visual development, alignment, binocular function, refraction and safeguarding.',
+            examinations: ['Age-appropriate visual acuity', 'Cycloplegic refraction when indicated', 'Cover testing and ocular motility', 'Anterior and posterior segment examination'],
+            investigations: ['Serial refraction and axial length for selected myopia pathways', 'Orthoptic measurements', 'Fundus or optic-nerve imaging when clinically relevant', 'Targeted systemic, genetic or neuroimaging assessment for atypical presentations'],
+            differentials: ['Refractive and amblyogenic', 'Sensory', 'Motor or restrictive', 'Neurologic', 'Developmental, genetic or systemic']
+        },
+        {
+            pattern: /optic nerve|neuro.?ophthalm|visual field|diplopia|pupil|nystagmus|papill/,
+            focus: 'Afferent and efferent pathway localization using acuity, colour, pupils, fields and motility.',
+            examinations: ['Visual acuity, colour vision and contrast', 'Pupillary examination', 'Ocular alignment and motility', 'Optic-disc assessment and confrontation fields'],
+            investigations: ['Automated perimetry', 'Optic nerve and macular OCT', 'Orbital/brain MRI or CT when localization requires it', 'Targeted laboratory or electrophysiologic testing'],
+            differentials: ['Optic neuropathy', 'Chiasmal or retrochiasmal disease', 'Ocular motor nerve, neuromuscular or restrictive disease', 'Retinal mimic', 'Functional visual symptoms']
+        },
+        {
+            pattern: /orbit|oculoplast|eyelid|lacrimal|proptosis|ptosis/,
+            focus: 'Orbital compartment, globe position, eyelid mechanics, lacrimal function and cranial-nerve status.',
+            examinations: ['Visual function and pupils', 'Globe position and resistance to retropulsion', 'Ocular motility and exposure assessment', 'Eyelid and lacrimal examination'],
+            investigations: ['Standardized clinical photography', 'Orbital CT for bone, trauma or acute sinus-related disease', 'Contrast-enhanced MRI for soft tissue, apex and neural pathways', 'Targeted ultrasonography, laboratory testing or biopsy planning'],
+            differentials: ['Inflammatory', 'Infectious', 'Thyroid-related', 'Vascular', 'Neoplastic, structural or traumatic']
         }
-    }
+    ];
+    return profiles.find(profile => profile.pattern.test(text)) || {
+        focus: 'Structured localization across visual function, anterior segment, posterior segment and relevant systemic context.',
+        examinations: ['Visual acuity and refraction', 'Pupillary and ocular-motility examination', 'Slit-lamp examination', 'Dilated fundus and optic-nerve assessment'],
+        investigations: ['Choose imaging only when it answers a defined clinical question', 'Compare with prior photographs, OCT or fields when available', 'Use targeted laboratory or neuroimaging tests for atypical or systemic features', 'Document test quality and limitations before interpretation'],
+        differentials: ['Congenital or developmental', 'Inflammatory or infectious', 'Vascular or neurologic', 'Degenerative, dystrophic or neoplastic', 'Traumatic, toxic, iatrogenic or functional']
+    };
+}
 
-    throw lastError || new Error('All Hugging Face models failed.');
+async function buildKeylessHFMedicalInfographic(topic, modelSynthesis = '') {
+    const topicLabel = getHFAutoTopicLabel(topic);
+    const profile = getHFAutoClinicalProfile(topic);
+    const synthesis = modelSynthesis || 'This outline uses a clinical study template. No model-generated synthesis is available.';
+    const sections = [
+        {
+            title: 'Clinical orientation', icon: 'visibility', type: 'key_point', layout: 'full_width', color_theme: 'blue',
+            content: [profile.focus, 'Define the patient population, time course and anatomical localization.', 'Distinguish typical patterns from atypical features that require escalation.'], references: []
+        },
+        {
+            title: modelSynthesis ? 'On-device synthesis' : 'Study framework', icon: 'memory', type: 'plain_text', layout: 'full_width', color_theme: 'purple',
+            content: synthesis, references: []
+        },
+        {
+            title: 'Focused history', icon: 'history', type: 'process', layout: 'half_width', color_theme: 'green',
+            content: ['Clarify onset, progression, laterality and symptom pattern.', 'Ask about pain, photophobia, flashes, floaters, diplopia and transient visual loss.', 'Review ocular procedures, trauma, contact lenses and medications.', 'Connect systemic disease, immune status and family history to the ocular presentation.'], references: []
+        },
+        {
+            title: 'Examination strategy', icon: 'search', type: 'process', layout: 'half_width', color_theme: 'blue',
+            content: profile.examinations, references: []
+        },
+        {
+            title: 'Investigation map', icon: 'biotech', type: 'key_point', layout: 'full_width', color_theme: 'yellow',
+            content: profile.investigations, references: []
+        },
+        {
+            title: 'Differential diagnosis framework', icon: 'account_tree', type: 'key_point', layout: 'half_width', color_theme: 'purple',
+            content: profile.differentials.map(item => `${item}: correlate anatomy, tempo and examination findings before narrowing the diagnosis.`), references: []
+        },
+        {
+            title: 'Management pathway', icon: 'route', type: 'process', layout: 'half_width', color_theme: 'green',
+            content: ['Stabilize urgent threats to sight or systemic health.', 'Confirm the working diagnosis and document baseline function.', 'Select observation, medical, laser or surgical care using current guidance and patient factors.', 'Define monitoring endpoints, adverse-effect surveillance and escalation criteria.'], references: []
+        },
+        {
+            title: 'Red flags requiring urgent review', icon: 'emergency', type: 'red_flag', layout: 'full_width', color_theme: 'red',
+            content: ['Sudden or rapidly progressive visual loss', 'Severe pain, corneal opacity, hypopyon or suspected open-globe injury', 'New relative afferent pupillary defect, neurologic deficit or orbital apex features', 'Flashes/floaters with a field defect, acute angle-closure features, or postoperative deterioration'], references: []
+        },
+        {
+            title: 'Imaging and documentation quality', icon: 'imagesmode', type: 'key_point', layout: 'half_width', color_theme: 'blue',
+            content: ['Match the modality to a specific diagnostic or monitoring question.', 'Record laterality, acquisition quality, segmentation/artifact limitations and comparison date.', 'Correlate every image with symptoms and examination rather than interpreting it in isolation.'], references: []
+        },
+        {
+            title: 'Evidence before adoption', icon: 'fact_check', type: 'process', layout: 'half_width', color_theme: 'yellow',
+            content: ['Check study design, population and comparator.', 'Separate statistical significance from clinical importance.', 'Review harms, follow-up duration and applicability.', 'Confirm current guidelines and local governance before changing practice.'], references: []
+        },
+        {
+            title: 'Take-home checklist', icon: 'checklist', type: 'key_point', layout: 'full_width', color_theme: 'green',
+            content: ['Localize first.', 'Use investigations to answer defined questions.', 'Escalate atypical and sight-threatening features.', 'Verify model-assisted text against the linked scientific sources.'], references: []
+        }
+    ];
+    const data = {
+        title: topicLabel,
+        summary: `Ophthalmology study outline. ${modelSynthesis ? HF_BROWSER_MODEL.name + " supplied the synthesis." : "Prepared using the clinical template."}`,
+        sections,
+        generatedAt: new Date().toISOString(),
+        generationPrompt: topic,
+        generatedWith: modelSynthesis
+            ? `Hugging Face Transformers.js · ${HF_BROWSER_MODEL.name} (${hfBrowserModelDevice || 'on-device'})`
+            : 'HF Med Auto · evidence-first keyless fallback',
+        hfModelId: modelSynthesis ? HF_BROWSER_MODEL.id : null,
+        keyless: true
+    };
+    await ensureSectionCitations(data, topicLabel);
+    return data;
+}
+
+async function generateMedGemmaPoster(topic, model, loadRuntime = () => import('https://cdn.jsdelivr.net/npm/@litert-lm/core@0.20.1/+esm')) {
+    if (!navigator.gpu) throw new Error('WebGPU is unavailable.');
+    setHFAutoModelStatus({ message: 'Loading MedGemma 2 E4B on this device…', icon: 'memory', spinning: true });
+    const { Engine } = await loadRuntime();
+    const engine = await Engine.create({ model, mainExecutorSettings: { maxNumTokens: 8192 } });
+    let conversation;
+    try {
+        conversation = await engine.createConversation({ preface: { extra_context: { enable_thinking: false } }, sessionConfig: { maxOutputTokens: 2048 } });
+        setHFAutoModelStatus({ message: 'MedGemma is writing the infographic…', spinning: true });
+        const prompt = 'Create a concise ophthalmology teaching infographic for the following topic and source material. Return only JSON containing title, summary and sections. Each of 3 to 6 sections has a title and content as an array of short plain-text bullets. Use the provided evidence, acknowledge uncertainty, and omit unsupported claims, citations, URLs and markup.\n\n' + topic.slice(0, 12000);
+        const reply = await conversation.sendMessage(prompt);
+        const raw = parseInfographicJsonResponse(reply.content.filter(part => part.type === 'text').map(part => part.text).join(''));
+        const sections = (Array.isArray(raw?.sections) ? raw.sections : [])
+            .filter(section => typeof section?.title === 'string' && Array.isArray(section.content))
+            .map(section => ({ title: section.title.trim(), content: section.content.filter(line => typeof line === 'string' && line.trim()),
+                type: 'key_point', icon: 'menu_book', references: [] }))
+            .filter(section => section.title && section.content.length);
+        if (!sections.length || typeof raw.title !== 'string' || !raw.title.trim()) throw new Error('Incomplete infographic.');
+        const data = { title: raw.title, summary: typeof raw.summary === 'string' ? raw.summary : '', sections,
+            generatedWith: 'MedGemma 2 E4B · on device', hfModelId: MEDGEMMA_REPO, generationPrompt: topic, generatedAt: new Date().toISOString() };
+        await ensureSectionCitations(data, getHFAutoTopicLabel(topic));
+        setHFAutoModelStatus({ state: 'ready', message: 'Generated with MedGemma 2 E4B.', progress: 100, icon: 'check_circle' });
+        return data;
+    } finally {
+        try { await conversation?.delete(); } finally { await engine.delete(); }
+    }
+}
+
+async function generateInfographicWithHuggingFace(topic) {
+    const file = document.getElementById('hf-med-file').files[0];
+    const token = document.getElementById('hf-med-token').value.trim();
+    if (file && file.name !== 'medgemma-2-e4b-it.litertlm') throw new RangeError('Choose medgemma-2-e4b-it.litertlm for the browser.');
+    if (file || token) {
+        return generateMedGemmaPoster(topic, file || { url: 'hf://' + MEDGEMMA_REPO + '/medgemma-2-e4b-it.litertlm', accessToken: token });
+    }
+    let modelSynthesis = '';
+    try {
+        modelSynthesis = await generateHFAutoClinicalSynthesis(topic);
+    } catch (error) {
+        const stillLoading = /still downloading|took too long/i.test(error?.message || '');
+        setHFAutoModelStatus({
+            state: 'fallback',
+            message: stillLoading
+                ? 'Generating now while the on-device model finishes caching for the next request.'
+                : 'Using the automatic clinical fallback on this device.',
+            progress: stillLoading ? null : 100,
+            icon: 'offline_bolt'
+        });
+        console.warn('[HF Med Auto] Using keyless fallback:', error?.message || error);
+    }
+    return buildKeylessHFMedicalInfographic(topic, modelSynthesis);
 }
 
 function isTopicMode(input) {
@@ -8271,10 +8600,6 @@ function buildPreservationBlock() {
 HOWEVER: You MAY supplement the user's text with additional medical/ophthalmology knowledge to enrich the infographic. Add relevant clinical pearls, differential diagnoses, investigation workups, management protocols, red flags, and mnemonics that are clinically accurate and pertinent to the topic, even if not explicitly stated in the input. The user's original text must still be preserved in full.`;
 }
 
-// Quotas and service capacity are model-specific. Move quickly through the
-// full-size Flash models, then use Flash-Lite as a final capacity fallback.
-const GEMINI_FLASH_MODELS = Object.freeze(['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite']);
-const GEMINI_FLASH_MODEL = GEMINI_FLASH_MODELS[0];
 const GEMINI_MAX_OUTPUT_TOKENS = 65535;
 const INFOGRAPHIC_RESPONSE_JSON_SCHEMA = Object.freeze({
     type: 'object',
@@ -8383,9 +8708,6 @@ const GEMINI_SAFE_REQUESTS_PER_WINDOW = 18;
 const GEMINI_MAX_AUTOMATIC_RATE_LIMIT_WAIT_MS = 65 * 1000;
 let geminiRequestQueue = Promise.resolve();
 
-function getSelectedGeminiModel() {
-    return GEMINI_FLASH_MODEL;
-}
 
 function createInfographicResponseFormatError(cause, finishReason = '') {
     const truncated = String(finishReason).toUpperCase() === 'MAX_TOKENS';
@@ -8786,7 +9108,7 @@ async function generateInfographicDataWithKeyRotation(topic) {
 }
 
 async function generateInfographicData(apiKey, topic, requestOptions = {}) {
-    const modelsToTry = [...GEMINI_FLASH_MODELS];
+    const modelsToTry = await OphthalmicModels.candidates('gemini', apiKey);
 
     let lastError = null;
     const topicMode = isTopicMode(topic);
@@ -8903,6 +9225,7 @@ User Topic/Text: "${topic}"`;
             normalizeInfographicTables(parsed, { rejectIndexOnly: true });
             parsed.generationPrompt = topic;
             await ensureSectionCitations(parsed, topic);
+            OphthalmicModels.success('gemini', modelName);
             return parsed;
 
         } catch (error) {
@@ -8927,8 +9250,7 @@ User Topic/Text: "${topic}"`;
     throw lastError || new Error("All models failed.");
 }
 
-async function generateInfographicDataOpenAI(apiKey, topic) {
-    const modelsToTry = ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"];
+async function generateChatInfographic(apiKey, topic, provider) {
     let lastError = null;
     const topicMode = isTopicMode(topic);
 
@@ -8984,6 +9306,23 @@ Design: Use "mindmap" for hierarchy, "red_flag" for contraindications, charts fo
 ${topicMode ? 'Include epidemiological data as charts. Include at least one mnemonic. Include investigation workup as process/table. Include management algorithm as process.' : 'Include ALL items from input.'}`;
 
 
+    const messages = [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: 'Create an ophthalmic infographic for the following topic/text:\n\n' + topic }
+    ];
+    async function parsePoster(text) {
+        const parsed = parseInfographicJsonResponse(text);
+        normalizeInfographicTables(parsed, { rejectIndexOnly: true });
+        parsed.generationPrompt = topic;
+        await ensureSectionCitations(parsed, topic);
+        return parsed;
+    }
+    if (provider === 'qwen') {
+        const poster = await parsePoster(await OphthalmicModels.qwenChat(apiKey, messages, 16000, true));
+        poster.generatedWith = 'Qwen 4 · OpenRouter';
+        return poster;
+    }
+    const modelsToTry = await OphthalmicModels.candidates('openai', apiKey);
     for (const modelName of modelsToTry) {
         try {
             console.log(`Attempting OpenAI generation with model: ${modelName}`);
@@ -8995,12 +9334,9 @@ ${topicMode ? 'Include epidemiological data as charts. Include at least one mnem
                 },
                 body: JSON.stringify({
                     model: modelName,
-                    messages: [
-                        { role: 'system', content: systemPrompt },
-                        { role: 'user', content: `Create an ophthalmic infographic for the following topic/text:\n\n${topic}` }
-                    ],
-                    temperature: 0.7,
-                    max_tokens: 16000
+                    messages,
+                    max_completion_tokens: 16000,
+                    response_format: { type: 'json_object' }
                 })
             });
 
@@ -9019,11 +9355,8 @@ ${topicMode ? 'Include epidemiological data as charts. Include at least one mnem
             }
 
             const result = await response.json();
-            let text = result.choices?.[0]?.message?.content || '';
-            const parsed = parseInfographicJsonResponse(text);
-            normalizeInfographicTables(parsed, { rejectIndexOnly: true });
-            parsed.generationPrompt = topic;
-            await ensureSectionCitations(parsed, topic);
+            const parsed = await parsePoster(result.choices?.[0]?.message?.content || '');
+            OphthalmicModels.success('openai', modelName);
             return parsed;
 
         } catch (error) {
@@ -10290,6 +10623,9 @@ function renderInfographic(data) {
         data.sections = Object.values(data.sections || {});
     }
 
+    currentInfographicData = data;
+    clinicalImages = data.clinicalImages || [];
+    restorePosterPhotos(data).catch(error => console.warn('Saved photo lookup failed:', error));
     // Log successful load for debugging
     console.log(`[Render] Loading infographic: "${data.title}" with ${data.sections.length} sections`);
 
@@ -10375,6 +10711,7 @@ function renderInfographic(data) {
         </h1>
         <div class="header-content-wrapper" style="display: flex; gap: 2rem; align-items: start; flex-wrap: wrap;">
             <div style="flex: 1; display: flex; flex-direction: column; gap: 0.5rem;">
+                ${data.generatedWith ? `<small class="poster-generator">${escapeHtml(data.generatedWith)}</small>` : ''}
                 <p class="poster-summary" style="margin: 0; font-size: 1.1rem; line-height: 1.6; color: #475569;">${escapeHtml(data.summary)}</p>
                 ${data.generationPrompt ? `<button type="button" class="prompt-toggle-btn" id="prompt-toggle-btn" aria-expanded="false" aria-controls="prompt-panel"><span class="material-symbols-rounded">visibility</span><span class="prompt-toggle-label">Show prompt</span></button>` : ''}
             </div>
@@ -10579,15 +10916,16 @@ function renderInfographic(data) {
         console.warn('[Citations] Background citation enrichment failed:', error?.message || error);
     });
     if (data.webPhotoConsent === true) {
-        attachRelevantWebClinicalImages(data, { onProgress: updateWebPhotoConsentProgress })
+        attachRelevantWebClinicalImages(data, { onProgress: (...args) => { if (currentInfographicData === data) updateWebPhotoConsentProgress(...args); } })
             .then(() => {
+                if (currentInfographicData !== data || !data.webPhotoConsent) return;
                 const total = getSectionWebClinicalImagesCount(data);
                 updateWebPhotoConsentStatus(total
                     ? `${total} credited photo${total === 1 ? '' : 's'} attached to relevant sections.`
                     : WEB_PHOTO_EMPTY_MESSAGE, total ? 'success' : 'warning');
             })
             .catch(error => {
-                updateWebPhotoConsentStatus('Could not retrieve licensed photos. Use Retry photos to try again.', 'error');
+                if (currentInfographicData === data) updateWebPhotoConsentStatus('Could not retrieve licensed photos. Use Find missing photos to try again.', 'error');
                 console.warn('[ClinicalImages] Approved web-image lookup failed:', error?.message || error);
             });
     }
@@ -10638,6 +10976,14 @@ function disableStudioTools() {
    ======================================== */
 
 async function callGeminiForStudioTool(prompt, fallbackFn = null) {
+    if (getSelectedGenerationSource() === 'qwen') {
+        try {
+            return await OphthalmicModels.qwenChat(document.getElementById('qwen-api-key').value.trim(), [{role:'user', content:prompt}], 4096);
+        } catch (error) {
+            showToast(error.message, 'warning');
+            return fallbackFn ? fallbackFn() : null;
+        }
+    }
     // Prefer the key-pool record; fall back to any legacy #api-key input
     const poolRecord = getSelectedGeminiKeyRecord();
     const apiKey = poolRecord?.key?.trim() || document.getElementById('api-key')?.value?.trim() || '';
@@ -10648,7 +10994,7 @@ async function callGeminiForStudioTool(prompt, fallbackFn = null) {
     }
 
     try {
-        const modelsToTry = [...GEMINI_FLASH_MODELS];
+        const modelsToTry = await OphthalmicModels.candidates('gemini', apiKey);
 
         let lastError = null;
 
@@ -10678,6 +11024,7 @@ async function callGeminiForStudioTool(prompt, fallbackFn = null) {
                 const data = await resp.json();
                 const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text).filter(Boolean).join('') || '';
                 if (!text) throw new Error('Empty response');
+                OphthalmicModels.success('gemini', modelName);
                 return text;
             } catch (err) {
                 console.log(`Model ${modelName} failed:`, err.message);
@@ -13274,9 +13621,34 @@ function showToast(message, type) {
 let clinicalImages = [];
 
 const WEB_CLINICAL_IMAGE_LIMIT = 6;
-const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 7;
-const WEB_PHOTO_EMPTY_MESSAGE = 'No strong licensed match yet after broadening the search. Use Retry photos to search again, or add a local image.';
-const webPhotoFetchInFlight = new WeakSet();
+const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 9;
+const pendingPhotoRestores = new WeakMap();
+const failedPhotoUrls = new Set();
+
+function refreshPosterPhotos(data) {
+    if (currentInfographicData !== data) return;
+    clinicalImages = data.clinicalImages || [];
+    updateRenderedSectionClinicalPhotos(data);
+    renderWebClinicalImages(data);
+    updateClinicalImagesGallery();
+}
+
+function restorePosterPhotos(data) {
+    if (pendingPhotoRestores.has(data)) return pendingPhotoRestores.get(data);
+    if (Array.isArray(data.clinicalImages)) return Promise.resolve();
+    const restore = loadClinicalImagesFromIDB(data.title).then(stored => {
+        const merged = new Map();
+        for (const image of [...stored, ...(data.clinicalImages || [])]) {
+            merged.set(image.id || image.sourceUrl || image.dataUrl || image, image);
+        }
+        data.clinicalImages = [...merged.values()];
+        if (data.clinicalImages.length) refreshPosterPhotos(data);
+    }).finally(() => pendingPhotoRestores.delete(data));
+    pendingPhotoRestores.set(data, restore);
+    return restore;
+}
+const WEB_PHOTO_EMPTY_MESSAGE = 'No strong licensed clinical or investigation match was found. Use Find missing photos to broaden the modality-aware search, or add a local image.';
+const webPhotoFetchInFlight = new WeakMap();
 const wikimediaClinicalSearchCache = new Map();
 const institutionalClinicalSearchCache = new Map();
 const openverseClinicalSearchCache = new Map();
@@ -13374,6 +13746,69 @@ const OPHTHALMIC_IMAGING_MODALITIES = Object.freeze([
         suitability: /\b(autofluorescen\w*|faf|retinal dystroph\w*|retinitis pigmentosa|stargardt|best disease|pattern dystrophy|amd|armd|geographic atrophy|rpe|choroid\w*|white dot|uveitis|macula\w*)\b/i,
         detection: /\b(fundus autofluorescen\w*|blue[ -]?light autofluorescen\w*|faf\b)\b/i,
         query: '("fundus autofluorescence" OR FAF)'
+    },
+    {
+        id: 'slit-lamp',
+        label: 'Slit-lamp photograph',
+        suitability: /\b(cornea\w*|kerat\w*|conjunctiv\w*|scleri\w*|uveitis|anterior chamber|hypopyon|hyphema|hyphaema|cataract\w*|iris|pupil|pterygium|dry eye|ocular surface|contact lens)\b/i,
+        detection: /\b(slit[ -]?lamp|biomicroscop\w*|anterior segment photograph\w*)\b/i,
+        query: '("slit lamp" OR biomicroscopy OR "anterior segment photograph")'
+    },
+    {
+        id: 'fundus-photo',
+        label: 'Colour fundus photography',
+        suitability: /\b(retina\w*|fundus|macula\w*|optic disc|optic disk|papill\w*|glaucoma\w*|diabet\w*|vascular|occlusion|retinal dystroph\w*|uveitis|choroid\w*)\b/i,
+        detection: /\b(colou?r fundus photograph\w*|fundus photograph\w*|retinograph\w*|ophthalmoscop\w*)\b/i,
+        query: '("fundus photography" OR retinography OR ophthalmoscopy)'
+    },
+    {
+        id: 'icga',
+        label: 'Indocyanine green angiography',
+        suitability: /\b(choroid\w*|polypoidal|pcv|cnv|neovascular\w*|amd|armd|uveitis|white dot|posterior segment)\b/i,
+        detection: /\b(indocyanine green angiograph\w*|icg angiograph\w*|icga\b)\b/i,
+        query: '("indocyanine green angiography" OR ICGA)'
+    },
+    {
+        id: 'ocular-ultrasound',
+        label: 'B-scan ocular ultrasound',
+        suitability: /\b(b[ -]?scan|ultrasound|ultrasonograph\w*|opaque media|vitreous hemorrhage|haemorrhage|retinal detachment|choroidal detachment|posterior scleritis|tumou?r|mass|endophthalmitis|foreign body)\b/i,
+        detection: /\b(b[ -]?scan(?: ocular)? (?:ultrasound|ultrasonograph\w*)|ocular ultrasonograph\w*|ocular ultrasound|echograph\w*)\b/i,
+        query: '("ocular B-scan" OR "ocular ultrasound" OR echography)'
+    },
+    {
+        id: 'anterior-segment-imaging',
+        label: 'AS-OCT / UBM',
+        suitability: /\b(anterior segment|angle closure|gonioscop\w*|iris|ciliary body|cornea\w*|kerat\w*|glaucoma\w*|lens|sulcus|zonul\w*|ubm|as[ -]?oct)\b/i,
+        detection: /\b(anterior segment optical coherence tomography|as[ -]?oct|ultrasound biomicroscop\w*|ubm\b)\b/i,
+        query: '("anterior segment OCT" OR AS-OCT OR "ultrasound biomicroscopy" OR UBM)'
+    },
+    {
+        id: 'corneal-topography',
+        label: 'Corneal topography / tomography',
+        suitability: /\b(cornea\w*|keratoconus|ectasia|refractive|lasik|smile|prk|astigmatis\w*|pachymetr\w*|pellucid)\b/i,
+        detection: /\b(corneal (?:topograph\w*|tomograph\w*|pachymetr\w*)|scheimpflug|pentacam|keratograph\w*)\b/i,
+        query: '("corneal topography" OR "corneal tomography" OR Pentacam OR Scheimpflug)'
+    },
+    {
+        id: 'visual-field',
+        label: 'Visual field / perimetry',
+        suitability: /\b(glaucoma\w*|optic neuropath\w*|chiasm\w*|neuro[ -]?ophthalm\w*|visual field|perimetr\w*|hemianop\w*|scotoma\w*)\b/i,
+        detection: /\b(visual field|automated perimetr\w*|static perimetr\w*|kinetic perimetr\w*|humphrey field|goldmann field)\b/i,
+        query: '("visual field" OR perimetry OR "Humphrey field")'
+    },
+    {
+        id: 'orbital-neuroimaging',
+        label: 'Orbital CT / MRI',
+        suitability: /\b(orbit\w*|proptosis|optic nerve|optic neuritis|chiasm\w*|tumou?r|mass|trauma|fracture|thyroid eye|neuro[ -]?ophthalm\w*)\b/i,
+        detection: /\b(orbital (?:ct|mri|computed tomography|magnetic resonance)|ct (?:orbit|scan)|mri (?:orbit|brain)|neuroimaging)\b/i,
+        query: '("orbital CT" OR "orbital MRI" OR neuroimaging)'
+    },
+    {
+        id: 'histopathology',
+        label: 'Ophthalmic histopathology',
+        suitability: /\b(histolog\w*|patholog\w*|biopsy|tumou?r|neoplasm|melanoma|retinoblastoma|lymphoma|inflammation|infection|dystroph\w*)\b/i,
+        detection: /\b(histopatholog\w*|histolog\w*|micrograph\w*|hematoxylin|haematoxylin|h&e\b|immunohistochem\w*)\b/i,
+        query: '(histopathology OR histology OR micrograph)'
     }
 ]);
 
@@ -13395,14 +13830,14 @@ function getClinicalImageSearchTopic(data) {
 // Metadata gate for web photos. Search-engine rank alone is not sufficient:
 // words such as "globe", "disc", "lens", or "eye" frequently return maps,
 // book scans, animals, cosmetics, and unrelated artwork.
-const OPHTHALMIC_IMAGE_STRONG_PATTERN = /\b(ophthalm\w*|retina\w*|fundus|fundoscopy|macula\w*|fovea\w*|cornea\w*|sclera\w*|conjunctiv\w*|uvea\w*|uveitis|choroid\w*|vitre\w*|kerat\w*|cataract\w*|glaucoma\w*|retinopath\w*|optic\s+(disc|disk|nerve)|papill(edema|oedema|itis)|strabismus|amblyopia|nystagmus|anisocoria|hyphema|hyphaema|endophthalmitis|proptosis|exophthalmos|pterygium|chalazion|blepharitis|dacry\w*|ophthalmoplegia|open\s+globe|globe\s+rupture|ruptured\s+globe|intraocular|gonioscop\w*|tonometr\w*|slit[ -]?lamp|optical\s+coherence\s+tomography)\b/gi;
+const OPHTHALMIC_IMAGE_STRONG_PATTERN = /\b(ophthalm\w*|retina\w*|fundus|fundoscopy|macula\w*|fovea\w*|cornea\w*|sclera\w*|conjunctiv\w*|uvea\w*|uveitis|choroid\w*|vitre\w*|kerat\w*|cataract\w*|glaucoma\w*|retinopath\w*|optic\s+(disc|disk|nerve)|papill(edema|oedema|itis)|strabismus|amblyopia|nystagmus|anisocoria|hyphema|hyphaema|endophthalmitis|proptosis|exophthalmos|pterygium|chalazion|blepharitis|dacry\w*|ophthalmoplegia|open\s+globe|globe\s+rupture|ruptured\s+globe|intraocular|gonioscop\w*|tonometr\w*|slit[ -]?lamp|optical\s+coherence\s+tomography|ocular\s+(?:ultrasound|ultrasonograph\w*)|b[ -]?scan|fundus\s+autofluorescen\w*|indocyanine\s+green\s+angiograph\w*|corneal\s+(?:topograph\w*|tomograph\w*)|visual\s+field|perimetr\w*|orbital\s+(?:ct|mri)|ultrasound\s+biomicroscop\w*)\b/gi;
 const OPHTHALMIC_IMAGE_CONTEXT_PATTERN = /\b(eye|eyes|eyelid|eyelids|ocular|orbital|orbit|lacrimal|pupil|pupillary|iris|visual\s+field|vision)\b/gi;
 const CLINICAL_IMAGE_PATTERN = /\b(clinical|patient|disease|disorder|pathology|lesion|infection|inflammation|ulcer|trauma|injury|rupture|laceration|hemorrhage|haemorrhage|edema|oedema|detachment|surgery|surgical|procedure|examination|imaging|scan|radiograph|ultrasound|histology|microscopy|angiography)\b/gi;
 const NON_PHOTO_IMAGE_PATTERN = /\b(icon|logo|flag|map|diagram|chart|graph|plot|box[ -]?plot|box\s+represents\s+the\s+iqr|error\s+bar|algorithm|decision\s+tree|flowchart|flow\s+diagram|forest\s+plot|kaplan[ -]?meier|confusion\s+matrix|receiver\s+operating|schematic|illustration|drawing|painting|artwork|cartoon|anime|simulation|statue|sculpture|book|bookplate|book plate|page\s+\d+|plate\s+\d+|treatise|atlas|manuscript|poster|infographic|blausen)\b/i;
 const NON_HUMAN_IMAGE_PATTERN = /\b(canine|dog|dogs|feline|cat|cats|horse|horses|cow|cattle|rabbit|rabbits|mouse|mice|rat|rats|bird|birds|fish|animal|animals|veterinary|zoolog\w*)\b/i;
 const GENERIC_EYE_NOISE_PATTERN = /\b(eye\s+of\s+(the\s+)?storm|eye\s+of\s+horus|evil\s+eye|makeup|mascara|eyelash|eyelashes|eyebrow|fashion|beauty|beautiful|portrait|selfie|stock\s+photo|cosplay|toy|doll|jewelry|jewellery)\b/i;
-const JOURNAL_CLINICAL_FIGURE_PATTERN = /\b(photograph|photo|image|imaging|fundus|fundoscopy|ophthalmoscop\w*|slit[ -]?lamp|optical\s+coherence\s+tomography|oct[ -]?a|\bOCT\b|angiograph\w*|fluorescein|fundus\s+autofluorescen\w*|\bFAF\b|microscop\w*|histolog\w*|ultrasound|ultrasonograph\w*|biomicroscop\w*|topograph\w*|tomograph\w*|visual\s+field|perimetr\w*|gonioscop\w*|surgery|surgical|procedure|examination|clinical\s+appearance|preoperative|postoperative)\b/i;
-const SCIENTIFIC_CLINICAL_VISUAL_PATTERN = /\b(slit[ -]?lamp|fundus|fundoscopy|ophthalmoscop\w*|optical\s+coherence\s+tomography|oct[ -]?a|\bOCT\b|angiograph\w*|fluorescein|autofluorescen\w*|\bFAF\b|ultrasound|ultrasonograph\w*|biomicroscop\w*|topograph\w*|tomograph\w*|visual\s+field|perimetr\w*|gonioscop\w*|histolog\w*|microscop\w*|patholog\w*|clinical\s+appearance|clinical\s+photograph|examination|preoperative|postoperative|intraoperative|operative\s+field|surgery|surgical\s+(?:field|procedure|technique)|lesion|ulcer|erosion|opacity|haze|edema|oedema|hemorrhage|haemorrhage|exudate|drusen|detachment|tear|rupture|laceration|infection|inflammation|hypopyon|hyphema|hyphaema|neovascular\w*|tumou?r|mass|proptosis|ptosis|strabismus|cataract|keratitis|retinopathy|uveitis|glaucoma)\b/i;
+const JOURNAL_CLINICAL_FIGURE_PATTERN = /\b(photograph|photo|image|imaging|fundus|fundoscopy|ophthalmoscop\w*|slit[ -]?lamp|optical\s+coherence\s+tomography|oct[ -]?a|\bOCT\b|angiograph\w*|fluorescein|indocyanine|fundus\s+autofluorescen\w*|\bFAF\b|microscop\w*|histolog\w*|ultrasound|ultrasonograph\w*|echograph\w*|biomicroscop\w*|topograph\w*|tomograph\w*|pachymetr\w*|visual\s+field|perimetr\w*|gonioscop\w*|orbital\s+(?:ct|mri)|surgery|surgical|procedure|examination|clinical\s+appearance|preoperative|postoperative)\b/i;
+const SCIENTIFIC_CLINICAL_VISUAL_PATTERN = /\b(slit[ -]?lamp|fundus|fundoscopy|ophthalmoscop\w*|optical\s+coherence\s+tomography|oct[ -]?a|\bOCT\b|angiograph\w*|fluorescein|indocyanine|autofluorescen\w*|\bFAF\b|ultrasound|ultrasonograph\w*|echograph\w*|biomicroscop\w*|topograph\w*|tomograph\w*|pachymetr\w*|visual\s+field|perimetr\w*|gonioscop\w*|orbital\s+(?:ct|mri)|histolog\w*|microscop\w*|patholog\w*|clinical\s+appearance|clinical\s+photograph|examination|preoperative|postoperative|intraoperative|operative\s+field|surgery|surgical\s+(?:field|procedure|technique)|lesion|ulcer|erosion|opacity|haze|edema|oedema|hemorrhage|haemorrhage|exudate|drusen|detachment|tear|rupture|laceration|infection|inflammation|hypopyon|hyphema|hyphaema|neovascular\w*|tumou?r|mass|proptosis|ptosis|strabismus|cataract|keratitis|retinopathy|uveitis|glaucoma)\b/i;
 const NON_CLINICAL_OPHTHALMOLOGY_CONTEXT_PATTERN = /\b(hospital|clinic\s+(?:building|entrance|staff)|ophthalmologist|doctor|physician|resident|team|training|simulator|conference|meeting|award|recognition|historical|marker|portrait|headshot|logo|equipment\s+display)\b/i;
 const THIRD_PARTY_FIGURE_RIGHTS_PATTERN = /\b(reproduced|adapted|reprinted|copyright(?:ed)?|all\s+rights\s+reserved|used\s+with\s+permission|courtesy\s+of)\b/i;
 const YOUTUBE_NON_VISUAL_PATTERN = /\b(podcast|interview|webinar|lecture|panel|conference|meeting|keynote|journal\s+club|question\s+and\s+answer|Q&A)\b/i;
@@ -13445,6 +13880,66 @@ function getClinicalImageTopicTokens(topic) {
         .filter(token => token.length >= 3 && !CLINICAL_IMAGE_TOPIC_STOPWORDS.has(token))
         .map(stemClinicalImageToken)
         .filter(token => token.length >= 3))];
+}
+
+function flattenClinicalSectionContent(value, depth = 0) {
+    if (value == null || depth > 3) return [];
+    if (typeof value === 'string' || typeof value === 'number') return [String(value)];
+    if (Array.isArray(value)) return value.flatMap(item => flattenClinicalSectionContent(item, depth + 1));
+    if (typeof value === 'object') return Object.entries(value)
+        .filter(([key]) => !/^(references?|citation|url|source)$/i.test(key))
+        .flatMap(([key, item]) => [key, ...flattenClinicalSectionContent(item, depth + 1)]);
+    return [];
+}
+
+function getClinicalSectionVisualContext(section, baseTopic = '') {
+    const sectionText = cleanWebImageMetadata([
+        section?.title,
+        section?.type,
+        ...flattenClinicalSectionContent(section?.content)
+    ].filter(Boolean).join(' ')).slice(0, 1400);
+    const combined = `${baseTopic} ${sectionText}`.replace(/\s+/g, ' ').trim();
+    const explicitlyDetectedModalities = OPHTHALMIC_IMAGING_MODALITIES.filter(modality => modality.detection.test(sectionText));
+    const investigationIntent = /\b(investigat\w*|diagnos\w*|imaging|scan|work[ -]?up|interpret\w*|test|assessment)\b/i.test(sectionText)
+        || explicitlyDetectedModalities.length > 0;
+    const modalities = explicitlyDetectedModalities.length
+        ? explicitlyDetectedModalities
+        : (investigationIntent ? getSuitableOphthalmicImagingModalities(combined) : []);
+    const operativeIntent = /\b(surg\w*|operative|procedure|technique|intraoperative|postoperative|preoperative)\b/i.test(sectionText);
+    const pathologyIntent = /\b(histolog\w*|patholog\w*|biopsy|cytolog\w*|microscop\w*)\b/i.test(sectionText);
+    const clinicalPhotoIntent = /\b(signs?|presentation|appearance|examination|lesion|ulcer|opacity|edema|oedema|hemorrhage|haemorrhage|mass|proptosis|ptosis|strabismus)\b/i.test(sectionText);
+    const suffix = modalities.length
+        ? modalities.map(modality => modality.label).join(' ')
+        : pathologyIntent ? 'ophthalmic histopathology micrograph'
+            : operativeIntent ? 'ophthalmic surgery intraoperative clinical photograph'
+                : investigationIntent ? 'ophthalmic diagnostic investigation imaging scan'
+                    : clinicalPhotoIntent ? 'clinical ophthalmology photograph examination finding'
+                        : 'clinical ophthalmology photograph';
+    return {
+        text: sectionText,
+        query: `${baseTopic} ${sectionText} ${suffix}`.replace(/\s+/g, ' ').trim().slice(0, 320),
+        modalities,
+        investigationIntent,
+        operativeIntent,
+        pathologyIntent,
+        clinicalPhotoIntent
+    };
+}
+
+function isCandidateSuitableForSectionContext(image, context) {
+    if (!context) return true;
+    const metadata = [image?.alt, image?.description, image?.searchMetadata, image?.categories]
+        .map(cleanWebImageMetadata).filter(Boolean).join(' ');
+    const detected = new Set([...(image?.imagingModalities || []), ...detectOphthalmicImagingModalities(metadata)]);
+    const requested = context.modalities.map(modality => modality.label);
+    if (requested.length && !requested.some(modality => detected.has(modality))) return false;
+    if (context.pathologyIntent && !/\b(histopatholog\w*|histolog\w*|micrograph\w*|microscop\w*|immunohistochem\w*)\b/i.test(metadata)) return false;
+    if (context.operativeIntent && !requested.length
+        && !/\b(intraoperative|operative\s+field|surgical\s+(?:photograph|procedure|technique)|surgery)\b/i.test(metadata)) return false;
+    if (context.investigationIntent && !requested.length
+        && !detectOphthalmicImagingModalities(metadata).length
+        && !/\b(imaging|scan|angiograph\w*|ultrasound|topograph\w*|tomograph\w*|perimetr\w*|histolog\w*|gonioscop\w*)\b/i.test(metadata)) return false;
+    return true;
 }
 
 function getTrustedOphthalmicJournal(journalTitle) {
@@ -13605,7 +14100,7 @@ async function searchOpenverseClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_L
         mature: 'false'
     });
     const searchResult = await getCachedClinicalImageResource(openverseClinicalSearchCache, params.toString(), 30, async () => {
-        const response = await fetch(`https://api.openverse.org/v1/images/?${params.toString()}`);
+        const response = await fetch(`https://api.openverse.org/v1/images/?${params.toString()}`, { signal: globalThis.AbortSignal?.timeout?.(8000) });
         if (!response.ok) throw new Error(`Openverse returned ${response.status}`);
         return response.json();
     });
@@ -13684,10 +14179,11 @@ async function searchFlexibleClinicalImages(context, limit = 18) {
         .slice(0, limit);
 }
 
-function isFlexibleImageSuitableForSection(image, sectionTitle) {
-    if (isImageRelevantToSection(image, sectionTitle)) return true;
+function isFlexibleImageSuitableForSection(image, sectionTitle, visualContext = null) {
+    if (!isCandidateSuitableForSectionContext(image, visualContext)) return false;
+    if (isImageRelevantToSection(image, visualContext?.text || sectionTitle)) return true;
     if (!image?.relatedClinicalContext) return false;
-    const sectionTokens = getClinicalImageTopicTokens(sectionTitle || '');
+    const sectionTokens = getClinicalImageTopicTokens(visualContext?.text || sectionTitle || '');
     if (!sectionTokens.length) return true;
     const flexibleTokens = new Set(getClinicalImageTopicTokens(image.flexibleSearchQuery || ''));
     return sectionTokens.some(token => flexibleTokens.has(token));
@@ -13710,7 +14206,7 @@ async function searchWikimediaClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_L
         iiurlwidth: '1000'
     });
     const searchResult = await getCachedClinicalImageResource(wikimediaClinicalSearchCache, params.toString(), 40, async () => {
-        const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`);
+        const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`, { signal: globalThis.AbortSignal?.timeout?.(8000) });
         if (!response.ok) throw new Error(`Wikimedia Commons returned ${response.status}`);
         return response.json();
     });
@@ -13726,6 +14222,7 @@ async function searchWikimediaClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_L
             id: `wikimedia_${page.pageid || alt}`,
             alt,
             dataUrl: imageUrl,
+            fallbackUrl: normalizeCitationUrl(info.url),
             sourceUrl: pageUrl,
             source: 'Wikimedia Commons',
             mimeType: info.mime || '',
@@ -13766,7 +14263,7 @@ async function searchTrustedInstitutionalClinicalImages(topic, limit = WEB_CLINI
         iiurlwidth: '1000'
     });
     const searchResult = await getCachedClinicalImageResource(institutionalClinicalSearchCache, params.toString(), 40, async () => {
-        const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`);
+        const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`, { signal: globalThis.AbortSignal?.timeout?.(8000) });
         if (!response.ok) throw new Error(`Wikimedia institutional search returned ${response.status}`);
         return response.json();
     });
@@ -14070,6 +14567,7 @@ async function searchTrustedYouTubeClinicalImages(topic, limit = WEB_CLINICAL_IM
 async function searchCreditedClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_LIMIT) {
     const providers = [
         searchWikimediaClinicalImages(topic, limit),
+        searchOpenverseClinicalImages(topic, limit),
         searchTrustedInstitutionalClinicalImages(topic, limit),
         searchTrustedYouTubeClinicalImages(topic, limit)
     ];
@@ -14096,6 +14594,18 @@ function getSectionWebClinicalImages(data, sectionIndex) {
         && isRelevantOphthalmicStoredImage(image, data));
 }
 
+outputContainer.addEventListener('error', event => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.closest('.section-clinical-photo')) return;
+    const fallback = image.dataset.photoFallback;
+    delete image.dataset.photoFallback;
+    if (fallback && fallback !== image.src) {
+        image.src = fallback;
+    } else {
+        failedPhotoUrls.add(image.dataset.photoOriginal || image.src);
+    }
+}, true);
+
 function renderSectionClinicalPhotos(data, sectionIndex) {
     const images = getSectionWebClinicalImages(data, sectionIndex);
     if (!images.length) return '';
@@ -14108,7 +14618,7 @@ function renderSectionClinicalPhotos(data, sectionIndex) {
             const licenseLabel = escapeHtml(image.license || 'Licence details');
             return `<figure class="section-clinical-photo">
                 <a href="${escapeHtml(image.sourceUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open image source">
-                    <img src="${escapeHtml(image.dataUrl)}" alt="${escapeHtml(image.alt)}" loading="lazy" crossorigin="anonymous">
+                    <img src="${escapeHtml(image.dataUrl)}" alt="${escapeHtml(image.alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-photo-original="${escapeHtml(image.dataUrl)}" data-photo-fallback="${escapeHtml(normalizeCitationUrl(image.fallbackUrl) || '')}">
                 </a>
                 <figcaption><span>${escapeHtml(image.alt)}</span><small><a href="${escapeHtml(image.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(image.source || 'View source')}</a>${modalities}${creator}${image.licenseUrl ? ` · <a href="${escapeHtml(image.licenseUrl)}" target="_blank" rel="noopener noreferrer">${licenseLabel}</a>` : ` · ${licenseLabel}`}</small></figcaption>
             </figure>`;
@@ -14144,11 +14654,11 @@ function createWebPhotoConsentControl(data) {
         <label class="web-photo-consent-label" for="web-photo-consent-checkbox">
             <input type="checkbox" id="web-photo-consent-checkbox" ${data?.webPhotoConsent === true ? 'checked' : ''}>
             <span class="web-photo-consent-check"><span class="material-symbols-rounded">check</span></span>
-            <span><strong>Fetch relevant ophthalmic photos for each section</strong><small>Optional. Searches Wikimedia Commons, NIH/NEI media, verified ophthalmology channels, and Openverse's openly licensed index. Local-server mode can also retrieve reusable open-access journal figures. Only clinical findings, examination or imaging, pathology, and operative photos pass; general ophthalmology-related media is excluded.</small></span>
+            <span><strong>Fetch relevant ophthalmic photos and investigations for each section</strong><small>Optional. Modality-aware search covers clinical photographs, slit-lamp and fundus images, OCT/OCTA, FFA/ICGA, FAF, ocular ultrasound, AS-OCT/UBM, topography, visual fields, orbital imaging and histopathology. Searches Wikimedia Commons, NIH/NEI media, verified ophthalmology channels, and Openverse; local-server mode also retrieves reusable open-access journal figures. General ophthalmology media is excluded.</small></span>
         </label>
         <div class="web-photo-consent-actions">
             <span id="web-photo-consent-status" class="web-photo-consent-status" data-status="info">${sectionPhotoCount ? `${sectionPhotoCount} credited section photo${sectionPhotoCount === 1 ? '' : 's'} attached.` : 'Photo fetching is off.'}</span>
-            <button type="button" id="web-photo-retry-btn" class="web-photo-retry-btn"><span class="material-symbols-rounded">refresh</span>Retry photos</button>
+            <button type="button" id="web-photo-retry-btn" class="web-photo-retry-btn"><span class="material-symbols-rounded">refresh</span>Find missing photos</button>
         </div>`;
     const checkbox = control.querySelector('#web-photo-consent-checkbox');
     const retryButton = control.querySelector('#web-photo-retry-btn');
@@ -14161,14 +14671,15 @@ function createWebPhotoConsentControl(data) {
         updateWebPhotoConsentStatus(force ? 'Retrying with all licensed photo sources…' : 'Starting section-by-section photo search…', 'loading');
         try {
             await persistInfographicEnhancementsLocally(data);
-            const images = await attachRelevantWebClinicalImages(data, { force, onProgress: updateWebPhotoConsentProgress });
+            const images = await attachRelevantWebClinicalImages(data, { onProgress: (...args) => { if (currentInfographicData === data) updateWebPhotoConsentProgress(...args); } });
+            if (currentInfographicData !== data || !data.webPhotoConsent) return;
             const total = getSectionWebClinicalImagesCount(data);
             updateWebPhotoConsentStatus(total
                 ? `${total} credited photo${total === 1 ? '' : 's'} attached to relevant sections.`
                 : WEB_PHOTO_EMPTY_MESSAGE, total ? 'success' : 'warning');
             if (images.length) showToast(`${images.length} new credited section photo${images.length === 1 ? '' : 's'} added.`, 'success');
         } catch (error) {
-            updateWebPhotoConsentStatus('Could not retrieve licensed photos. Use Retry photos to try again.', 'error');
+            if (currentInfographicData === data) updateWebPhotoConsentStatus('Could not retrieve licensed photos. Use Find missing photos to try again.', 'error');
             showToast('Could not retrieve web clinical photos. Please try again.', 'error');
         } finally {
             checkbox.disabled = false;
@@ -14215,11 +14726,11 @@ function renderWebClinicalImages(data) {
     section.innerHTML = `
         <div class="web-clinical-images-heading">
             <span class="material-symbols-rounded">photo_library</span>
-            <div><h2>Relevant ophthalmic photos</h2><p>Credited clinical media from institutional, Wikimedia, verified channel, Openverse, and reusable open-access journal sources.</p></div>
+            <div><h2>Relevant ophthalmic photos & investigations</h2><p>Credited, modality-matched clinical media from institutional, Wikimedia, verified channel, Openverse, and reusable open-access journal sources.</p></div>
         </div>
         <div class="web-clinical-images-grid">
             ${images.map(image => {
-                const credit = [image.source, image.license].filter(Boolean).join(' · ');
+                const credit = [image.source, image.license, image.attribution].filter(Boolean).join(' · ');
                 return `<a class="web-clinical-image" href="${escapeHtml(image.sourceUrl)}" target="_blank" rel="noopener noreferrer">
                     <img src="${escapeHtml(image.dataUrl)}" alt="${escapeHtml(image.alt)}" loading="lazy">
                     <span>${escapeHtml(image.alt)}</span>
@@ -14230,88 +14741,85 @@ function renderWebClinicalImages(data) {
     poster.appendChild(section);
 }
 
-async function attachRelevantWebClinicalImages(data, { force = false, onProgress = null } = {}) {
-    if (!data || !Array.isArray(data.sections) || webPhotoFetchInFlight.has(data)) return [];
-    if (data.webPhotoConsent !== true) return [];
-    webPhotoFetchInFlight.add(data);
-    try {
-        const baseTopic = getClinicalImageSearchTopic(data);
-        const topicCore = buildCitationSearchQuery(baseTopic, '', false).split(/\s+/).slice(0, 6).join(' ');
-        // Remove previously fetched web images that fail the stricter ocular
-        // metadata gate. Non-web and user-imported clinical images are never
-        // touched.
-        const previousImages = data.clinicalImages || [];
-        data.clinicalImages = previousImages.filter(image => !image?.webSource
-            || (hasRenderableClinicalImageUrl(image) && isRelevantOphthalmicStoredImage(image, data)));
-        const prunedImageCount = previousImages.length - data.clinicalImages.length;
-        const known = new Set(data.clinicalImages.flatMap(image => [image?.id, image?.sourceUrl]).filter(Boolean));
-        const sourcePipelineUpgradeNeeded = Number(data.webPhotoSourcePipelineVersion || 0) < WEB_PHOTO_SOURCE_PIPELINE_VERSION;
-        const targets = data.sections.map((section, sectionIndex) => ({ section, sectionIndex }))
-            .filter(({ sectionIndex }) => force
-                || sourcePipelineUpgradeNeeded
-                || !getSectionWebClinicalImages(data, sectionIndex).length);
-        const flexibleContext = [baseTopic, data.title, ...targets.map(({ section }) => section?.title)]
-            .filter(Boolean).join(' ');
-        const flexibleCandidates = targets.length
-            ? await searchFlexibleClinicalImages(flexibleContext, Math.min(24, Math.max(12, targets.length * 2))).catch(error => {
-                console.info('[ClinicalImages] Broader licensed-source search unavailable:', error?.message || error);
-                return [];
-            })
-            : [];
-        const newImages = [];
-        let completed = 0;
-        for (let start = 0; start < targets.length; start += 3) {
-            const batch = targets.slice(start, start + 3);
-            const results = await Promise.all(batch.map(async ({ section, sectionIndex }) => {
-                const sectionCore = buildCitationSearchQuery('', section?.title).split(/\s+/).slice(0, 4).join(' ');
-                const query = `${topicCore || baseTopic} ${sectionCore}`.replace(/\s+/g, ' ').trim().slice(0, 160);
-                try {
-                    let candidates = [...await searchCreditedClinicalImages(query, 12), ...flexibleCandidates];
-                    let image = candidates.find(candidate => !known.has(candidate.id)
-                        && !known.has(candidate.sourceUrl)
-                        && isFlexibleImageSuitableForSection(candidate, section?.title));
-                    if (!image && sectionCore) {
-                        candidates = [...await searchCreditedClinicalImages(topicCore || baseTopic, 18), ...flexibleCandidates];
-                        image = candidates.find(candidate => !known.has(candidate.id)
-                            && !known.has(candidate.sourceUrl)
-                            && isFlexibleImageSuitableForSection(candidate, section?.title));
-                    }
-                    if (!image) return null;
-                    known.add(image.id);
-                    known.add(image.sourceUrl);
-                    return { ...image, sectionIndex, sectionTitle: String(section?.title || ''), searchQuery: query };
-                } catch (error) {
-                    console.warn(`[ClinicalImages] Section lookup failed for "${section?.title || sectionIndex}":`, error?.message || error);
-                    return null;
+function attachRelevantWebClinicalImages(data, { onProgress = null } = {}) {
+    if (!Array.isArray(data?.sections) || data.webPhotoConsent !== true) return Promise.resolve([]);
+    if (webPhotoFetchInFlight.has(data)) return webPhotoFetchInFlight.get(data);
+    const search = findMissingPosterPhotos(data, onProgress).finally(() => webPhotoFetchInFlight.delete(data));
+    webPhotoFetchInFlight.set(data, search);
+    return search;
+}
+
+async function findMissingPosterPhotos(data, onProgress) {
+    await restorePosterPhotos(data);
+    const baseTopic = getClinicalImageSearchTopic(data);
+    const topicCore = buildCitationSearchQuery(baseTopic, '', false).split(/\s+/).slice(0, 6).join(' ');
+    // Remove previously fetched web images that fail the stricter ocular
+    // metadata gate. Non-web and user-imported clinical images are never
+    // touched.
+    const previousImages = data.clinicalImages || [];
+    data.clinicalImages = previousImages.filter(image => !image?.webSource
+        || (hasRenderableClinicalImageUrl(image) && isRelevantOphthalmicStoredImage(image, data)));
+    const prunedImageCount = previousImages.length - data.clinicalImages.length;
+    const known = new Set(data.clinicalImages.flatMap(image => [image?.id, image?.sourceUrl, image?.dataUrl]).filter(Boolean));
+    const sourcePipelineUpgradeNeeded = Number(data.webPhotoSourcePipelineVersion || 0) < WEB_PHOTO_SOURCE_PIPELINE_VERSION;
+    const targets = data.sections.map((section, sectionIndex) => ({
+        section,
+        sectionIndex,
+        visualContext: getClinicalSectionVisualContext(section, baseTopic)
+    }))
+        .filter(({ sectionIndex }) => !getSectionWebClinicalImages(data, sectionIndex).some(image => !failedPhotoUrls.has(image.dataUrl)));
+    let broaderSearch;
+    const broaderCandidates = () => broaderSearch ||= searchFlexibleClinicalImages(baseTopic, 18).catch(() => []);
+    const newImages = [];
+    let completed = 0;
+    for (let start = 0; start < targets.length; start += 3) {
+        if (!data.webPhotoConsent) return [];
+        const batch = targets.slice(start, start + 3);
+        const results = await Promise.all(batch.map(async ({ section, sectionIndex, visualContext }) => {
+            const modality = visualContext?.modalities?.[0]?.label;
+            const sectionCore = modality || getClinicalImageTopicTokens(section?.title).slice(0, 2).join(' ');
+            const query = [topicCore || baseTopic, sectionCore].filter(Boolean).join(' ');
+            const suitable = candidate => !known.has(candidate.id) && !known.has(candidate.sourceUrl)
+                && !known.has(candidate.dataUrl) && !failedPhotoUrls.has(candidate.dataUrl) && isRelevantOphthalmicImage(candidate, baseTopic)
+                && isFlexibleImageSuitableForSection(candidate, section?.title, visualContext);
+            try {
+                let image = (await searchCreditedClinicalImages(query, 12)).find(suitable);
+                if (!image && query !== (topicCore || baseTopic)) {
+                    image = (await searchCreditedClinicalImages(topicCore || baseTopic, 18)).find(suitable);
                 }
-            }));
-            results.filter(Boolean).forEach(image => newImages.push(image));
-            completed += batch.length;
-            if (typeof onProgress === 'function') onProgress(completed, targets.length, newImages.length);
-        }
-        data.webPhotoSourcePipelineVersion = WEB_PHOTO_SOURCE_PIPELINE_VERSION;
-        if (!newImages.length) {
-            if (prunedImageCount || sourcePipelineUpgradeNeeded) {
-                if (currentInfographicData === data) clinicalImages = data.clinicalImages;
-                await saveClinicalImagesToIDB(data.title, data.clinicalImages);
-                await persistInfographicEnhancementsLocally(data);
-                updateRenderedSectionClinicalPhotos(data);
-                renderWebClinicalImages(data);
-                updateClinicalImagesGallery();
+                if (!image) image = (await broaderCandidates()).find(suitable);
+                if (!image) return null;
+                known.add(image.id);
+                known.add(image.sourceUrl);
+                known.add(image.dataUrl);
+                return {
+                    ...image,
+                    sectionIndex,
+                    sectionTitle: String(section?.title || ''),
+                    searchQuery: query,
+                    requestedModalities: (visualContext?.modalities || []).map(modality => modality.label)
+                };
+            } catch (error) {
+                console.warn(`[ClinicalImages] Section lookup failed for "${section?.title || sectionIndex}":`, error?.message || error);
+                return null;
             }
-            return [];
-        }
-        data.clinicalImages = [...(data.clinicalImages || []), ...newImages];
-        if (currentInfographicData === data) clinicalImages = data.clinicalImages;
+        }));
+        results.filter(Boolean).forEach(image => newImages.push(image));
+        completed += batch.length;
+        if (typeof onProgress === 'function') onProgress(completed, targets.length, newImages.length);
+    }
+    if (!data.webPhotoConsent) return [];
+    data.webPhotoSourcePipelineVersion = WEB_PHOTO_SOURCE_PIPELINE_VERSION;
+    if (newImages.length || prunedImageCount || sourcePipelineUpgradeNeeded) {
+        const replaced = new Set(newImages.map(image => image.sectionIndex));
+        const retained = (data.clinicalImages || []).filter(image => !image.webSource
+            || !failedPhotoUrls.has(image.dataUrl) || !replaced.has(Number(image.sectionIndex)));
+        data.clinicalImages = [...retained, ...newImages];
         await saveClinicalImagesToIDB(data.title, data.clinicalImages);
         await persistInfographicEnhancementsLocally(data);
-        updateRenderedSectionClinicalPhotos(data);
-        renderWebClinicalImages(data);
-        updateClinicalImagesGallery();
-        return newImages;
-    } finally {
-        webPhotoFetchInFlight.delete(data);
+        refreshPosterPhotos(data);
     }
+    return newImages;
 }
 
 async function openClinicalDB() {
@@ -14366,17 +14874,18 @@ function setupClinicalImages() {
     importBtn.onclick = () => input.click();
     if (webSearchBtn) {
         webSearchBtn.onclick = async () => {
-            if (!currentInfographicData) return;
-            currentInfographicData.webPhotoConsent = true;
+            const data = currentInfographicData;
+            if (!data) return;
+            data.webPhotoConsent = true;
             const consentCheckbox = outputContainer.querySelector('#web-photo-consent-checkbox');
             if (consentCheckbox) consentCheckbox.checked = true;
-            await persistInfographicEnhancementsLocally(currentInfographicData);
+            await persistInfographicEnhancementsLocally(data);
             const originalLabel = webSearchBtn.innerHTML;
             webSearchBtn.disabled = true;
             webSearchBtn.innerHTML = '<span class="material-symbols-rounded" style="font-size:0.9rem;">progress_activity</span> Searching…';
             try {
-                const images = await attachRelevantWebClinicalImages(currentInfographicData, { force: true, onProgress: updateWebPhotoConsentProgress });
-                if (!images.length) showToast('No additional suitable section photos were found.', 'warning');
+                const images = await attachRelevantWebClinicalImages(data, { onProgress: (...args) => { if (currentInfographicData === data) updateWebPhotoConsentProgress(...args); } });
+                if (currentInfographicData === data && !images.length) showToast('No additional suitable section photos were found.', 'warning');
             } catch (error) {
                 showToast('Could not retrieve web clinical photos. Please try again.', 'error');
             } finally {
@@ -16044,7 +16553,7 @@ function _renderSlideIntoElement(el, slide) {
                     ${escapeHtml(slide.title)}
                 </h3>
                 <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;overflow:hidden;">
-                    <img src="${single.dataUrl}" alt="${escapeHtml(single.alt)}" style="max-width:100%;max-height:calc(100% - 54px);object-fit:contain;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,0.12);" crossorigin="anonymous">
+                    <img src="${single.dataUrl}" alt="${escapeHtml(single.alt)}" style="max-width:100%;max-height:calc(100% - 54px);object-fit:contain;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,0.12);" referrerpolicy="no-referrer">
                     <div class="slide-image-credit">${escapeHtml([single.source, single.attribution, single.license].filter(Boolean).join(' · ') || single.alt || '')}</div>
                 </div>
             `;
@@ -16058,7 +16567,7 @@ function _renderSlideIntoElement(el, slide) {
                 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1rem;width:100%;overflow:auto;">
                     ${imgs.map(img => `
                         <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#fff;">
-                            <img src="${img.dataUrl}" alt="${escapeHtml(img.alt)}" style="width:100%;height:220px;object-fit:cover;display:block;" crossorigin="anonymous">
+                            <img src="${img.dataUrl}" alt="${escapeHtml(img.alt)}" style="width:100%;height:220px;object-fit:cover;display:block;" referrerpolicy="no-referrer">
                             <div style="padding:8px 10px;font-size:0.95rem;color:#475569;background:#f8fafc;border-top:1px solid #e2e8f0;">${escapeHtml(img.alt)}${img.source ? `<br><small>${escapeHtml([img.source, img.license].filter(Boolean).join(' · '))}</small>` : ''}</div>
                         </div>
                     `).join('')}
@@ -16607,14 +17116,6 @@ function setupCommunityHub() {
                 } catch { /* ignore */ }
                 clinicalImages = [];
                 currentInfographicData = contentData;
-                if (!currentInfographicData.clinicalImages) {
-                    loadClinicalImagesFromIDB(currentInfographicData.title).then(imgs => {
-                        clinicalImages = imgs || [];
-                        if (imgs && imgs.length) currentInfographicData.clinicalImages = imgs;
-                    });
-                } else {
-                    clinicalImages = currentInfographicData.clinicalImages;
-                }
                 renderInfographic(contentData);
                 communityModal.classList.remove('active');
                 // Optional: Scroll to top
@@ -19866,22 +20367,7 @@ async function findMatchingNotes(infographicTitle, sections) {
 
             const prompt = `Given an ophthalmology infographic titled "${infographicTitle}", rank these notes by relevance (most relevant first). Return ONLY a JSON array of note indices (1-based), e.g. [3,1,5,2,4]. Notes:\n${notesSummary}`;
 
-            const modelName = GEMINI_FLASH_MODEL;
-            const resp = await fetchGeminiWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-                body: JSON.stringify({
-                    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-                    generationConfig: { maxOutputTokens: 1024 }
-                })
-            });
-            let responseText = '';
-            if (!resp.ok) {
-                throw await createGeminiHttpError(resp);
-            } else {
-                const data = await resp.json();
-                responseText = (data?.candidates?.[0]?.content?.parts?.map(p => p.text).filter(Boolean).join('') || '').trim();
-            }
+            const responseText = await callGeminiForStudioTool(prompt) || '';
             const match = responseText.match(/\[[\d,\s]+\]/);
             if (match) {
                 const ranking = JSON.parse(match[0]);
@@ -20162,3 +20648,71 @@ function syncNLMWithStickyNotes() {
 
     return { addedToNLM, addedToSticky, totalNLM: nlmNotes.length, totalSticky: stickyNotes.length };
 }
+
+/* ==========================================================================
+   UX & Accessibility enhancements
+   - Esc closes the top-most open modal
+   - Cmd/Ctrl+Enter in the topic box starts generation
+   - Icon-only buttons/links get an accessible name from their tooltip
+   ========================================================================== */
+(function initUxEnhancements() {
+    function labelIconControls(root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('button[title], a[title], [role="button"][title]').forEach((el) => {
+            if (!el.hasAttribute('aria-label')) {
+                el.setAttribute('aria-label', el.getAttribute('title'));
+            }
+        });
+        root.querySelectorAll('.material-symbols-rounded').forEach((icon) => {
+            // Icon ligature text ("download", "close") should not be read aloud.
+            if (!icon.hasAttribute('aria-hidden')) icon.setAttribute('aria-hidden', 'true');
+        });
+    }
+
+    function topOpenModal() {
+        const open = [...document.querySelectorAll('.modal-overlay.active')];
+        if (!open.length) return null;
+        return open.reduce((top, el) => {
+            const z = parseInt(getComputedStyle(el).zIndex, 10) || 0;
+            const topZ = parseInt(getComputedStyle(top).zIndex, 10) || 0;
+            return z >= topZ ? el : top;
+        });
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
+            if (document.getElementById('presentation-mode')) return; // presentation mode handles its own Esc
+            const modal = topOpenModal();
+            if (modal) {
+                // Only genuine close controls — never a generic toolbar button inside the modal.
+                const closeBtn = modal.querySelector('[id^="close-"], .close-btn, .modal-close, [aria-label="Close"], [title="Close"]')
+                    || [...modal.querySelectorAll('.modal-header button')].find(b => b.textContent.trim() === 'close');
+                if (closeBtn) closeBtn.click();
+                else modal.classList.remove('active');
+                e.preventDefault();
+            }
+        }
+
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && document.activeElement === topicInput) {
+            e.preventDefault();
+            if (!generateBtn.disabled) generateBtn.click();
+        }
+    });
+
+    if (topicInput && !topicInput.getAttribute('title')) {
+        topicInput.setAttribute('title', 'Tip: press Ctrl/⌘ + Enter to generate');
+    }
+
+    labelIconControls(document);
+    // Debounced: large re-renders (library list, posters) trigger a single pass per frame.
+    let pending = false;
+    const observer = new MutationObserver(() => {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(() => {
+            pending = false;
+            labelIconControls(document);
+        });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+})();

@@ -109,6 +109,12 @@ async function checkGenerationAndPhotos(browser) {
         await checkGenerationAndPhotos(browser);
         for (const width of [1280, 390]) {
             const context = await browser.newContext({viewport:{width,height:900}});
+            await context.addInitScript(saved => {
+                if (sessionStorage.getItem('fixture-installed')) return;
+                sessionStorage.setItem('fixture-installed', '1');
+                const radar = {...saved, id:'daily_20000101', title:'Ophthalmology Evidence Radar — 1 January 2000'};
+                localStorage.setItem('ophthalmic_infographic_library', JSON.stringify([saved, radar]));
+            }, edition);
             const page = await context.newPage();
             page.on('pageerror', error => console.error('Browser error:', error.message));
             await page.goto('http://localhost:4173/ophthalmology/index.html');

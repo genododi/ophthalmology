@@ -5,7 +5,7 @@ const rootDir = path.resolve(__dirname, '..');
 const outDir = path.join(rootDir, 'www');
 
 const files = [
-  'index.html', 'qa-generator.html', 'moderation.html',
+  'index.html', 'qa-generator.html', 'moderation.html', 'academies.html',
   'published-data.js', 'model-catalog.js', 'model-defaults.json', 'ophthalmic-pulse.js', 'ophthalmic-pulse.css',
   'app.webmanifest', 'offline-worker.js',
   'style.css',

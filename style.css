@@ -6847,3 +6847,13 @@ body:has(.modal-overlay.active) .music-player { visibility: hidden; }
     .top-controls .action-group { gap: 0.3rem; margin-left: auto; flex: 0 0 auto; }
     .top-controls .icon-btn[data-label] { min-width: 50px; padding: 6px 5px 5px; flex: 0 0 auto; }
 }
+
+/* Academies link on the reading desk (Dec 2026) */
+/* The edition article above already draws the divider. */
+.reading-desk .desk-academies { margin: 22px 0 0; color: #364f4b; line-height: 1.55; }
+/* The empty state is 100% tall; let the reading desk grow with its content. */
+#output-container.empty-state:has(.reading-desk) { height: auto; min-height: 100%; align-self: flex-start; }
+.reading-desk .desk-academies strong { font: 500 1.08rem Georgia, serif; color: #193837; }
+.reading-desk .desk-academies a { color: #174d49; font-weight: 600; text-underline-offset: 3px; }
+.reading-desk .desk-academies a:focus-visible { outline: 3px solid #aa5a2d; outline-offset: 3px; }
+.reading-desk .desk-academies + .desk-emr { margin-top: 14px; padding-top: 0; border-top: 0; }

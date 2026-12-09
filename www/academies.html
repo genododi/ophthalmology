@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ophthalmology academies · Free study apps</title>
+<meta name="description" content="Free interactive ophthalmology study apps for Mac: Qalawoon Retina Academy, Refractive Dx and the upcoming B-scan Academy.">
+<style>
+  :root { --paper:#fbfaf6; --ink:#193837; --muted:#55706b; --line:#d8e0da; --green:#235752; --green-dark:#1b4743; --accent:#aa5a2d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #eef1ee; color: var(--ink); font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 880px; margin: clamp(16px, 4vw, 48px) auto; padding: clamp(22px, 5vw, 56px); background: var(--paper); border: 1px solid #c9d6cf; border-radius: 18px; }
+  a { color: #174d49; text-underline-offset: 3px; }
+  a:focus-visible, .download:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .back { font-size: .9rem; font-weight: 600; text-decoration: none; }
+  h1 { font: 500 clamp(2rem, 4.4vw, 3.4rem)/1.08 Georgia, serif; letter-spacing: -.04em; margin: 18px 0 12px; }
+  .lead { color: #475d5b; max-width: 60ch; margin: 0 0 8px; }
+  .needs { color: var(--muted); font-size: .92rem; margin: 0 0 30px; }
+  .apps { display: grid; gap: 16px; }
+  .app { display: grid; grid-template-columns: 1fr auto; gap: 8px 24px; align-items: start; padding: 22px 0; border-top: 1px solid var(--line); }
+  .app h2 { font: 500 1.5rem/1.2 Georgia, serif; margin: 0; }
+  .app .tag { display: inline-block; margin-left: 8px; font: 700 .68rem/1 system-ui; letter-spacing: .1em; text-transform: uppercase; color: #385d55; vertical-align: middle; }
+  .app p { grid-column: 1; margin: 0; color: #364f4b; max-width: 58ch; }
+  .app .meta { font-size: .85rem; color: var(--muted); }
+  .download { grid-column: 2; grid-row: 1 / span 3; align-self: center; display: inline-flex; flex-direction: column; align-items: center; gap: 2px; padding: .8rem 1.2rem; border-radius: 8px; background: var(--green); color: #fff; text-decoration: none; font-weight: 600; white-space: nowrap; }
+  .download:hover { background: var(--green-dark); }
+  .download small { font-weight: 500; opacity: .85; font-size: .75rem; }
+  .soon { grid-column: 2; grid-row: 1 / span 3; align-self: center; padding: .8rem 1.2rem; border: 1px dashed #98ada6; border-radius: 8px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  h3 { font: 500 1.35rem/1.2 Georgia, serif; margin: 34px 0 10px; padding-top: 22px; border-top: 1px solid var(--line); }
+  ol { padding-left: 1.3rem; margin: 0; }
+  ol li { margin: 6px 0; }
+  .note { color: var(--muted); font-size: .92rem; }
+  footer { margin-top: 30px; font-size: .85rem; color: var(--muted); }
+  @media (max-width: 620px) {
+    .app { grid-template-columns: 1fr; }
+    .download, .soon { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 8px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">← Ophthalmology reading room</a>
+  <h1>Ophthalmology academies</h1>
+  <p class="lead">Free interactive study apps by Dr Mahmoud Sami Abouzeid. They work offline and keep your progress on your own computer.</p>
+  <p class="needs">For Mac computers with Apple silicon (M1 or later) running macOS 14 Sonoma or newer.</p>
+
+  <section class="apps" aria-label="Apps">
+    <article class="app">
+      <h2>Qalawoon Retina Academy</h2>
+      <p>Retina lectures turned into an interactive course: OCT biomarker signs shown on real scans, tractional retinal detachment, quizzes, games, a tamponade planner and surgical simulations.</p>
+      <p class="meta">From the Qalawoon postgraduate program · Version 1.0 · 3.3 MB</p>
+      <a class="download" href="https://github.com/genododi/ophthalmology/releases/download/academies/Qalawoon-Retina-Academy-mac.zip" download>Download for Mac<small>Retina Academy</small></a>
+    </article>
+    <article class="app">
+      <h2>Refractive Dx</h2>
+      <p>A refractive surgery decision tool: corneal topography and tomography screening, procedure choice (LASIK, PRK, SMILE, ICL), calculators and complication pathways. Every recommendation names the lecture it comes from.</p>
+      <p class="meta">From recorded refractive surgery lectures · Version 1.1 · 0.7 MB</p>
+      <a class="download" href="https://github.com/genododi/ophthalmology/releases/download/academies/Refractive-Dx-mac.zip" download>Download for Mac<small>Refractive Dx</small></a>
+    </article>
+    <article class="app">
+      <h2>B-scan Academy <span class="tag">In progress</span></h2>
+      <p>Ocular ultrasound: B-scan technique, patterns and interpretation.</p>
+      <p class="meta">Will be added here when it is ready.</p>
+      <span class="soon">Coming soon</span>
+    </article>
+  </section>
+
+  <h3>Installing on a Mac</h3>
+  <ol>
+    <li>Download the app and open the downloaded zip file.</li>
+    <li>Drag the app into your <strong>Applications</strong> folder.</li>
+    <li>Open it. The first time, macOS says it cannot check the app, because it is not from the App Store. Click <strong>Done</strong> (or <strong>OK</strong>).</li>
+    <li>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down and click <strong>Open Anyway</strong> next to the app's name, then confirm.</li>
+  </ol>
+  <p class="note">You only need to do this once. iPhone, iPad, Windows and Android versions are not available yet.</p>
+
+  <footer>Educational use only; not a substitute for clinical judgement. · <a href="./">Back to the reading room</a></footer>
+</main>
+</body>
+</html>

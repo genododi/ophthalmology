@@ -11,6 +11,7 @@
     const state = {
         feed: null,
         tickerIndex: 0,
+        eventRegion: 'All',
         tickerPaused: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
         tickerTimer: null,
         refreshTimer: null,
@@ -171,13 +172,18 @@
     function renderEventsPanel() {
         const panel = document.getElementById('pulse-panel-events');
         if (!panel) return;
-        const events = getUpcomingEvents();
+        const allEvents = getUpcomingEvents();
+        const regions = ['All', ...(Array.isArray(state.feed?.focusRegions) ? state.feed.focusRegions : [])]
+            .filter(region => region === 'All' || allEvents.some(event => event.region === region));
+        if (!regions.includes(state.eventRegion)) state.eventRegion = 'All';
+        const events = state.eventRegion === 'All' ? allEvents : allEvents.filter(event => event.region === state.eventRegion);
         const updated = state.feed?.generatedAt ? new Date(state.feed.generatedAt).toLocaleString() : 'bundled feed';
         panel.innerHTML = `
             <div class="pulse-section-heading">
                 <div><h3>Upcoming ophthalmology calendar</h3><p>Verified congress and subspecialty dates linked directly to organizers.</p></div>
                 <span class="pulse-status-chip"><span class="material-symbols-rounded" style="font-size:.85rem">verified</span>${events.length} upcoming · ${escapeHtml(updated)}</span>
             </div>
+            ${regions.length > 2 ? `<div class="pulse-region-filter" role="group" aria-label="Filter events by region">${regions.map(region => `<button type="button" class="pulse-region-chip" data-region="${escapeHtml(region)}" aria-pressed="${region === state.eventRegion}">${escapeHtml(region)}</button>`).join('')}</div>` : ''}
             <div class="pulse-event-grid">
                 ${events.length ? events.map(event => {
                     const date = formatEventDate(event);
@@ -185,10 +191,15 @@
                     const countdown = remaining === null ? 'Date pending' : remaining < 0 ? 'In progress' : remaining === 0 ? 'Today' : remaining === 1 ? 'Tomorrow' : `${remaining} days away`;
                     return `<a class="pulse-event-card" href="${escapeHtml(safeExternalUrl(event.url))}" target="_blank" rel="noopener noreferrer">
                         <div class="pulse-event-date"><strong>${date.day}</strong><span>${date.month}</span></div>
-                        <div class="pulse-event-copy"><h4>${escapeHtml(event.title)}</h4><p>${escapeHtml(date.range)} · ${escapeHtml(event.location || 'Online')}</p><div class="pulse-card-meta"><span>${escapeHtml(event.specialty || 'General')}</span><span>${escapeHtml(countdown)}</span><span>Official site ↗</span></div></div>
+                        <div class="pulse-event-copy"><h4>${escapeHtml(event.title)}</h4><p>${escapeHtml(date.range)} · ${escapeHtml(event.location || 'Online')}</p><div class="pulse-card-meta">${event.region ? `<span>${escapeHtml(event.region)}</span>` : ''}<span>${escapeHtml(event.specialty || 'General')}</span><span>${escapeHtml(countdown)}</span><span>Official site ↗</span></div></div>
                     </a>`;
                 }).join('') : '<div class="pulse-empty">No verified upcoming events. The daily updater will check again automatically.</div>'}
             </div>`;
+        panel.querySelectorAll('.pulse-region-chip').forEach(chip => chip.addEventListener('click', () => {
+            state.eventRegion = chip.dataset.region;
+            renderEventsPanel();
+            panel.querySelector(`.pulse-region-chip[data-region="${CSS.escape(state.eventRegion)}"]`)?.focus();
+        }));
     }
 
     function renderCommunityPanel() {

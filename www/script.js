@@ -13621,7 +13621,7 @@ function showToast(message, type) {
 let clinicalImages = [];
 
 const WEB_CLINICAL_IMAGE_LIMIT = 6;
-const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 10;
+const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 11;
 const pendingPhotoRestores = new WeakMap();
 const failedPhotoUrls = new Set();
 
@@ -13833,7 +13833,7 @@ function getClinicalImageSearchTopic(data) {
 const OPHTHALMIC_IMAGE_STRONG_PATTERN = /\b(ophthalm\w*|retina\w*|fundus|fundoscopy|macula\w*|fovea\w*|cornea\w*|sclera\w*|conjunctiv\w*|uvea\w*|uveitis|choroid\w*|vitre\w*|kerat\w*|cataract\w*|glaucoma\w*|retinopath\w*|optic\s+(disc|disk|nerve)|papill(edema|oedema|itis)|strabismus|amblyopia|nystagmus|anisocoria|hyphema|hyphaema|endophthalmitis|proptosis|exophthalmos|pterygium|chalazion|blepharitis|dacry\w*|ophthalmoplegia|open\s+globe|globe\s+rupture|ruptured\s+globe|intraocular|gonioscop\w*|tonometr\w*|slit[ -]?lamp|optical\s+coherence\s+tomography|ocular\s+(?:ultrasound|ultrasonograph\w*)|b[ -]?scan|fundus\s+autofluorescen\w*|indocyanine\s+green\s+angiograph\w*|corneal\s+(?:topograph\w*|tomograph\w*)|visual\s+field|perimetr\w*|orbital\s+(?:ct|mri)|ultrasound\s+biomicroscop\w*)\b/gi;
 const OPHTHALMIC_IMAGE_CONTEXT_PATTERN = /\b(eye|eyes|eyelid|eyelids|ocular|orbital|orbit|lacrimal|pupil|pupillary|iris|visual\s+field|vision)\b/gi;
 const CLINICAL_IMAGE_PATTERN = /\b(clinical|patient|disease|disorder|pathology|lesion|infection|inflammation|ulcer|trauma|injury|rupture|laceration|hemorrhage|haemorrhage|edema|oedema|detachment|surgery|surgical|procedure|examination|imaging|scan|radiograph|ultrasound|histology|microscopy|angiography)\b/gi;
-const NON_PHOTO_IMAGE_PATTERN = /\b(icon|logo|flag|map|diagram|chart|graph|plot|box[ -]?plot|box\s+represents\s+the\s+iqr|error\s+bar|algorithm|decision\s+tree|flowchart|flow\s+diagram|forest\s+plot|kaplan[ -]?meier|confusion\s+matrix|receiver\s+operating|schematic|illustration|drawing|painting|artwork|cartoon|anime|simulation|statue|sculpture|book|bookplate|book plate|page\s+\d+|plate\s+\d+|treatise|atlas|manuscript|poster|infographic|blausen)\b/i;
+const NON_PHOTO_IMAGE_PATTERN = /\b(icon|logo|flag|map|diagram|chart|graph|plot|box[ -]?plot|box\s+represents\s+the\s+iqr|error\s+bar|algorithm|decision\s+tree|flowchart|flow\s+diagram|forest\s+plot|kaplan[ -]?meier|confusion\s+matrix|receiver\s+operating|schematic|illustration|drawing|painting|artwork|cartoon|anime|simulation|statue|sculpture|book|internet\s+archive\s+book\s+images|scans\s+from\s+the\s+internet\s+archive|books\s+uploaded|electronic\s+resource|medical\s+heritage\s+library|text\s+appearing\s+(?:before|after)\s+image|contributing\s+library|digiti[sz]ing\s+sponsor|news\s*letter|bookplate|book plate|page\s+\d+|plate\s+\d+|treatise|atlas|manuscript|poster|infographic|blausen)\b/i;
 const NON_HUMAN_IMAGE_PATTERN = /\b(canine|dog|dogs|feline|cat|cats|horse|horses|cow|cattle|rabbit|rabbits|mouse|mice|rat|rats|bird|birds|fish|animal|animals|veterinary|zoolog\w*)\b/i;
 const GENERIC_EYE_NOISE_PATTERN = /\b(eye\s+of\s+(the\s+)?storm|eye\s+of\s+horus|evil\s+eye|makeup|mascara|eyelash|eyelashes|eyebrow|fashion|beauty|beautiful|portrait|selfie|stock\s+photo|cosplay|toy|doll|jewelry|jewellery)\b/i;
 const JOURNAL_CLINICAL_FIGURE_PATTERN = /\b(photograph|photo|image|imaging|fundus|fundoscopy|ophthalmoscop\w*|slit[ -]?lamp|optical\s+coherence\s+tomography|oct[ -]?a|\bOCT\b|angiograph\w*|fluorescein|indocyanine|fundus\s+autofluorescen\w*|\bFAF\b|microscop\w*|histolog\w*|ultrasound|ultrasonograph\w*|echograph\w*|biomicroscop\w*|topograph\w*|tomograph\w*|pachymetr\w*|visual\s+field|perimetr\w*|gonioscop\w*|orbital\s+(?:ct|mri)|surgery|surgical|procedure|examination|clinical\s+appearance|preoperative|postoperative)\b/i;
@@ -14163,6 +14163,37 @@ function expandOphthalmicAbbreviations(value) {
     return String(value || '').replace(/\b[A-Z]{2,5}\b/g, word => OPHTHALMIC_ABBREVIATION_NAMES.get(word) || word);
 }
 
+// Commons and Openverse match every word of a query, so a full infographic
+// title ("Diabetic Macular Edema: Diagnosis and Management") finds almost
+// nothing. Photos are captioned with the condition's name, so search for the
+// first condition the title names; otherwise drop the teaching words.
+const CLINICAL_PHOTO_QUERY_NOISE = new Set(['approach', 'approaches', 'and', 'basics', 'beyond', 'case', 'cases', 'clinical',
+    'complete', 'comprehensive', 'current', 'diagnosis', 'diagnostic', 'differential', 'emergency', 'essentials', 'evaluation',
+    'for', 'from', 'guide', 'guidelines', 'how', 'in', 'infographic', 'management', 'masterclass', 'modern', 'new', 'of',
+    'overview', 'pearls', 'practical', 'principles', 'repair', 'review', 'screening', 'surgery', 'surgical', 'the', 'therapy',
+    'to', 'treatment', 'treatments', 'update', 'updates', 'versus', 'vs', 'what', 'with', 'workup', 'your']);
+
+function buildClinicalPhotoSearchTopic(topic) {
+    const expanded = expandOphthalmicAbbreviations(String(topic || ''));
+    const text = canonicalizeOphthalmicText(expanded);
+    const conditions = detectOphthalmicConditions(expanded)
+        .map(id => OPHTHALMIC_CONDITION_BY_ID.get(id))
+        .filter(Boolean)
+        .map(condition => ({ condition, at: text.search(condition.pattern) }))
+        .sort((a, b) => (a.at < 0 ? Infinity : a.at) - (b.at < 0 ? Infinity : b.at));
+    if (conditions.length) return conditions[0].condition.name;
+    const words = text.replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/)
+        .filter(word => word.length > 2 && !CLINICAL_PHOTO_QUERY_NOISE.has(word));
+    return [...new Set(words)].slice(0, 4).join(' ') || 'ophthalmology';
+}
+
+// "Neovascular age related macular degeneration" has few captioned photos;
+// "age related macular degeneration" photos are still on topic.
+function getParentClinicalPhotoSearchTopic(photoTopic) {
+    const condition = OPHTHALMIC_CONDITIONS.find(entry => entry.name === photoTopic);
+    return OPHTHALMIC_CONDITION_BY_ID.get(condition?.parent)?.name || '';
+}
+
 function scoreClinicalImageRelevance(image, topic) {
     const metadata = canonicalizeOphthalmicText([
         image?.alt,
@@ -14394,8 +14425,12 @@ function isFlexibleImageSuitableForSection(image, sectionTitle, visualContext = 
 }
 
 async function searchWikimediaClinicalImages(topic, limit = WEB_CLINICAL_IMAGE_LIMIT) {
+    // Commons matches every word, so an extra "eye" or "fundus" only narrows
+    // a query that already names an eye condition (measured: 35 vs 90 usable
+    // photos over twelve topics). Ambiguous topics still get the hint.
+    const ophthalmicTopic = detectOphthalmicConditions(topic).length > 0 || new RegExp(OPHTHALMIC_IMAGE_STRONG_PATTERN.source, 'i').test(topic);
     const retinalTopic = /retina|retinal|macula|macular|fundus|optic disc|papill|choroid|vitre/i.test(topic);
-    const query = `${topic} ${retinalTopic ? 'fundus' : 'eye'}`.trim();
+    const query = ophthalmicTopic ? String(topic).trim() : `${topic} ${retinalTopic ? 'fundus' : 'eye'}`.trim();
     const params = new URLSearchParams({
         action: 'query',
         format: 'json',
@@ -14956,7 +14991,7 @@ function attachRelevantWebClinicalImages(data, { onProgress = null } = {}) {
 async function findMissingPosterPhotos(data, onProgress) {
     await restorePosterPhotos(data);
     const baseTopic = getClinicalImageSearchTopic(data);
-    const topicCore = buildCitationSearchQuery(expandOphthalmicAbbreviations(baseTopic), '', false).split(/\s+/).slice(0, 6).join(' ');
+    const topicCore = buildClinicalPhotoSearchTopic(baseTopic);
     // Remove previously fetched web images that fail the stricter ocular
     // metadata gate. Non-web and user-imported clinical images are never
     // touched.
@@ -14990,6 +15025,10 @@ async function findMissingPosterPhotos(data, onProgress) {
                 let image = (await searchCreditedClinicalImages(query, 12)).find(suitable);
                 if (!image && query !== (topicCore || baseTopic)) {
                     image = (await searchCreditedClinicalImages(topicCore || baseTopic, 18)).find(suitable);
+                }
+                const parentTopic = getParentClinicalPhotoSearchTopic(topicCore);
+                if (!image && parentTopic) {
+                    image = (await searchCreditedClinicalImages(parentTopic, 18)).find(suitable);
                 }
                 if (!image) image = (await broaderCandidates()).find(suitable);
                 if (!image) return null;

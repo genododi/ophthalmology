@@ -14,7 +14,9 @@ const context = { TRUSTED_OPHTHALMIC_JOURNALS: [] };
 vm.createContext(context);
 vm.runInContext(`${source.slice(start, end)}
 this.score = scoreClinicalImageRelevance;
-this.expand = typeof expandOphthalmicAbbreviations === 'function' ? expandOphthalmicAbbreviations : null;`, context);
+this.expand = typeof expandOphthalmicAbbreviations === 'function' ? expandOphthalmicAbbreviations : null;
+this.photoTopic = typeof buildClinicalPhotoSearchTopic === 'function' ? buildClinicalPhotoSearchTopic : null;
+this.parentTopic = typeof getParentClinicalPhotoSearchTopic === 'function' ? getParentClinicalPhotoSearchTopic : null;`, context);
 
 const photo = alt => ({ alt, description: '', searchMetadata: '', categories: '' });
 
@@ -92,4 +94,16 @@ test('abbreviations expand to full condition names for searching', { skip: !cont
     assert.equal(context.expand('DME treatment'), 'diabetic macular edema treatment');
     assert.equal(context.expand('CRVO vs BRVO'), 'central retinal vein occlusion vs branch retinal vein occlusion');
     assert.equal(context.expand('Dr Rao on glaucoma'), 'Dr Rao on glaucoma');
+});
+
+// Photo libraries match every word of a query, so teaching words in a title
+// ("diagnosis", "management") must not reach the search.
+test('photo searches use the condition name, not the whole title', { skip: !context.photoTopic }, () => {
+    assert.equal(context.photoTopic('Diabetic Macular Edema: Diagnosis and Management'), 'diabetic macular edema');
+    assert.equal(context.photoTopic('Neovascular AMD: Anti-VEGF Therapy Update'), 'neovascular age related macular degeneration');
+    assert.equal(context.photoTopic('Papilloedema vs Pseudopapilloedema'), 'papilledema');
+    assert.equal(context.photoTopic('CRVO: clinical approach'), 'central retinal vein occlusion');
+    assert.equal(context.photoTopic('Corneal Cross-linking: Practical Update'), 'corneal cross linking');
+    assert.equal(context.parentTopic('neovascular age related macular degeneration'), 'age related macular degeneration');
+    assert.equal(context.parentTopic('keratoconus'), '');
 });

@@ -477,3 +477,9 @@ body:has(#library-modal.active) .ophthalmic-event-ticker { visibility: hidden; }
 .pulse-ticker-open { background: #235752; color: #fff; border-radius: 6px; }
 .pulse-ticker-open:hover { background: #1b4743; }
 .ophthalmic-event-ticker :focus-visible { outline: 3px solid #aa5a2d; outline-offset: 2px; }
+
+/* Region filter for the congress calendar (Dec 2026) */
+.pulse-region-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.pulse-region-chip { cursor: pointer; border: 1px solid #98ada6; background: transparent; color: #174d49; border-radius: 999px; padding: .42rem .9rem; font: 600 .85rem/1 inherit; }
+.pulse-region-chip[aria-pressed="true"] { background: #235752; border-color: #235752; color: #fff; }
+.pulse-region-chip:focus-visible { outline: 3px solid #aa5a2d; outline-offset: 2px; }

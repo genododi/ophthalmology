@@ -22,6 +22,9 @@
   .app .tag { display: inline-block; margin-left: 8px; font: 700 .68rem/1 system-ui; letter-spacing: .1em; text-transform: uppercase; color: #385d55; vertical-align: middle; }
   .app p { grid-column: 1; margin: 0; color: #364f4b; max-width: 58ch; }
   .app .meta { font-size: .85rem; color: var(--muted); }
+  .app .update { font-size: .88rem; color: #364f4b; }
+  .app .update a { font-weight: 600; }
+  h2.section { font: 500 1.6rem/1.2 Georgia, serif; margin: 40px 0 0; }
   .download { grid-column: 2; grid-row: 1 / span 3; align-self: center; display: inline-flex; flex-direction: column; align-items: center; gap: 2px; padding: .8rem 1.2rem; border-radius: 8px; background: var(--green); color: #fff; text-decoration: none; font-weight: 600; white-space: nowrap; }
   .download:hover { background: var(--green-dark); }
   .download small { font-weight: 500; opacity: .85; font-size: .75rem; }
@@ -48,20 +51,38 @@
     <article class="app">
       <h2>Qalawoon Retina Academy</h2>
       <p>Retina lectures turned into an interactive course: OCT biomarker signs shown on real scans, tractional retinal detachment, quizzes, games, a tamponade planner and surgical simulations.</p>
-      <p class="meta">From the Qalawoon postgraduate program · Version 1.0 · 3.3 MB</p>
+      <p class="meta">From the Qalawoon postgraduate program · 3.3 MB</p>
+      <p class="update">Latest version 1.0 (9 December 2026) · <a href="https://github.com/genododi/ophthalmology/releases/download/academies/Qalawoon-Retina-Academy-mac.zip">Update</a> · <a href="https://github.com/genododi/ophthalmology/releases/tag/academies">What's new</a> · <a href="#updating">How to update</a></p>
       <a class="download" href="https://github.com/genododi/ophthalmology/releases/download/academies/Qalawoon-Retina-Academy-mac.zip" download>Download for Mac<small>Retina Academy</small></a>
     </article>
     <article class="app">
       <h2>Refractive Dx</h2>
       <p>A refractive surgery decision tool: corneal topography and tomography screening, procedure choice (LASIK, PRK, SMILE, ICL), calculators and complication pathways. Every recommendation names the lecture it comes from.</p>
-      <p class="meta">From recorded refractive surgery lectures · Version 1.1 · 0.7 MB</p>
+      <p class="meta">From recorded refractive surgery lectures · 0.7 MB</p>
+      <p class="update">Latest version 1.0 (9 December 2026) · <a href="https://github.com/genododi/ophthalmology/releases/download/academies/Refractive-Dx-mac.zip">Update</a> · <a href="https://github.com/genododi/ophthalmology/releases/tag/academies">What's new</a> · <a href="#updating">How to update</a></p>
       <a class="download" href="https://github.com/genododi/ophthalmology/releases/download/academies/Refractive-Dx-mac.zip" download>Download for Mac<small>Refractive Dx</small></a>
     </article>
     <article class="app">
       <h2>B-scan Academy <span class="tag">In progress</span></h2>
       <p>Ocular ultrasound: B-scan technique, patterns and interpretation.</p>
-      <p class="meta">Will be added here when it is ready.</p>
+      <p class="meta">Will be added here when it is ready, with its own update link.</p>
       <span class="soon">Coming soon</span>
+    </article>
+  </section>
+
+  <h2 class="section">Other projects</h2>
+  <section class="apps" aria-label="Other projects">
+    <article class="app" id="reading-room-offline">
+      <h2>Ophthalmology Reading Room, offline edition</h2>
+      <p>The whole infographic library and congress diary in one folder that opens in any web browser without an internet connection, on Mac, Windows or Linux. Unzip it and open <strong>index.html</strong>.</p>
+      <p class="update">Rebuilt every night with the latest infographics · <a href="Ophthalmic-Reading-Room.zip">Update</a>: download again and replace your old folder.</p>
+      <a class="download" href="Ophthalmic-Reading-Room.zip" download>Download<small>Any computer</small></a>
+    </article>
+    <article class="app" id="ophthaemr">
+      <h2>OphthaEMR</h2>
+      <p>Patient records, prescriptions and printouts for eye clinics. Runs in the browser and can be added to an iPhone or Android Home Screen. Access is approved individually.</p>
+      <p class="update">Updates itself: when a new version is released it loads the next time you open it. To update straight away, open the <a href="https://genododi.github.io/drmahmoud/emr/app/" target="_blank" rel="noopener">app</a> and reload the page.</p>
+      <a class="download" href="https://genododi.github.io/drmahmoud/emr/#request" target="_blank" rel="noopener">Request access<small>Web app</small></a>
     </article>
   </section>
 
@@ -72,7 +93,16 @@
     <li>Open it. The first time, macOS says it cannot check the app, because it is not from the App Store. Click <strong>Done</strong> (or <strong>OK</strong>).</li>
     <li>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down and click <strong>Open Anyway</strong> next to the app's name, then confirm.</li>
   </ol>
-  <p class="note">You only need to do this once. iPhone, iPad, Windows and Android versions are not available yet.</p>
+  <p class="note">You only need to do this once. iPhone, iPad, Windows and Android versions of the Mac apps are not available yet.</p>
+
+  <h3 id="updating">Updating a Mac app</h3>
+  <ol>
+    <li>Compare the version above with yours: open the app, then choose the app's name in the menu bar → <strong>About</strong>.</li>
+    <li>If yours is older, click the app's <strong>Update</strong> link above and open the downloaded zip.</li>
+    <li>Quit the app, then drag the new copy into <strong>Applications</strong> and choose <strong>Replace</strong>.</li>
+    <li>Open it. If macOS asks again, use <strong>Open Anyway</strong> as in step 4 above.</li>
+  </ol>
+  <p class="note">Your progress, scores and saved cases are kept: they are stored separately from the app. Every release is listed on the <a href="https://github.com/genododi/ophthalmology/releases/tag/academies">releases page</a>.</p>
 
   <footer>Educational use only; not a substitute for clinical judgement. · <a href="./">Back to the reading room</a></footer>
 </main>

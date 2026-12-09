@@ -173,7 +173,11 @@ async function main() {
     const sources = JSON.parse(await fs.readFile(sourcePath, 'utf8'));
     const previous = await readPreviousFeed();
     const now = new Date();
+    // The diary covers the regions the reading room serves (Egypt, the
+    // Middle East, Europe and the USA); events elsewhere are left out.
+    const focusRegions = Array.isArray(sources.focusRegions) ? sources.focusRegions : [];
     const events = (sources.events || [])
+        .filter(event => !focusRegions.length || focusRegions.includes(event.region))
         .filter(event => new Date(`${event.endDate || event.startDate}T23:59:59Z`).getTime() >= now.getTime() - 86400000)
         .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
 
@@ -191,6 +195,7 @@ async function main() {
     const feed = {
         schemaVersion: 1,
         generatedAt: now.toISOString(),
+        focusRegions,
         events,
         community: {
             mode: linkedInPosts?.length ? 'linkedin-api' : 'watchlist',

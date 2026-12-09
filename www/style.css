@@ -6833,3 +6833,17 @@ body:has(.modal-overlay.active) .music-player { visibility: hidden; }
     .top-controls .icon-btn[data-label] { min-width: 52px; height: 50px; flex: 0 0 auto; padding: 5px 6px 4px; }
     .top-controls .icon-btn[data-label]::after { font-size: 9.5px; }
 }
+
+/* OphthaEMR link on the reading desk (Dec 2026) */
+.reading-desk .desk-emr { margin: 26px 0 0; padding-top: 18px; border-top: 1px solid #d8e0da; color: #55706b; line-height: 1.55; font-size: .95rem; }
+.reading-desk .desk-emr a { color: #174d49; font-weight: 600; text-underline-offset: 3px; }
+.reading-desk .desk-emr a:focus-visible { outline: 3px solid #aa5a2d; outline-offset: 3px; }
+/* Between phone and wide desktop the labelled toolbar can be wider than the
+   main column; keep it inside the column (compact, scrolls if still too wide)
+   instead of running under the sidebar. */
+@media (min-width: 761px) and (max-width: 1280px) {
+    .top-controls { left: 1rem; right: 1rem; overflow-x: auto; scrollbar-width: none; }
+    .top-controls::-webkit-scrollbar { display: none; }
+    .top-controls .action-group { gap: 0.3rem; margin-left: auto; flex: 0 0 auto; }
+    .top-controls .icon-btn[data-label] { min-width: 50px; padding: 6px 5px 5px; flex: 0 0 auto; }
+}

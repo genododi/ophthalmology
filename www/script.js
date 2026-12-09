@@ -13621,7 +13621,7 @@ function showToast(message, type) {
 let clinicalImages = [];
 
 const WEB_CLINICAL_IMAGE_LIMIT = 6;
-const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 9;
+const WEB_PHOTO_SOURCE_PIPELINE_VERSION = 10;
 const pendingPhotoRestores = new WeakMap();
 const failedPhotoUrls = new Set();
 
@@ -13875,7 +13875,7 @@ function stemClinicalImageToken(value) {
 }
 
 function getClinicalImageTopicTokens(topic) {
-    const normalized = normalizeClinicalImageSearchText(topic);
+    const normalized = canonicalizeOphthalmicText(topic);
     return [...new Set(normalized.split(/\s+/)
         .filter(token => token.length >= 3 && !CLINICAL_IMAGE_TOPIC_STOPWORDS.has(token))
         .map(stemClinicalImageToken)
@@ -13985,14 +13985,195 @@ function buildEuropePmcClinicalFigureQueries(topic) {
     };
 }
 
+// Condition vocabulary for photo matching (Dec 2026). A photo is about a
+// specific condition when its caption names it; a caption that names a
+// different condition from the same family (CRAO for a CRVO topic, dry AMD
+// for wet AMD, fungal for bacterial keratitis) is a look-alike and is
+// rejected. `parent` links a subtype to the broader condition it belongs to,
+// so a topic and a photo match when one is the other, or contains it.
+// [id, parent, abbreviations (upper-case in text), full name, pattern]
+const OPHTHALMIC_CONDITIONS = [
+    ['amd', '', ['AMD', 'ARMD'], 'age related macular degeneration', /\b(age related macular degeneration|armd|amd|macular degeneration)\b/],
+    ['wet-amd', 'amd', ['NAMD'], 'neovascular age related macular degeneration', /\b((wet|neovascular|exudative) (amd|armd|age related macular degeneration|macular degeneration)|n amd|namd)\b/],
+    ['dry-amd', 'amd', [], 'dry age related macular degeneration', /\b((dry|nonneovascular|atrophic) (amd|armd|age related macular degeneration|macular degeneration)|geographic atrophy)\b/],
+    ['pcv', '', ['PCV'], 'polypoidal choroidal vasculopathy', /\b(polypoidal choroidal vasculopath\w*|pcv)\b/],
+    ['dr', '', [], 'diabetic retinopathy', /\bdiabetic retinopath\w*\b/],
+    ['npdr', 'dr', ['NPDR'], 'nonproliferative diabetic retinopathy', /\b(nonproliferative diabetic retinopath\w*|npdr|background diabetic retinopath\w*)\b/],
+    ['pdr', 'dr', ['PDR'], 'proliferative diabetic retinopathy', /\b(proliferative diabetic retinopath\w*|pdr)\b/],
+    ['dme', 'dr', ['DME', 'DMO', 'CSME'], 'diabetic macular edema', /\b(diabetic macular edema|diabetic maculopath\w*|dme|dmo|csme|clinically significant macular edema)\b/],
+    ['retinal-vascular-occlusion', '', [], 'retinal vascular occlusion', /\bretinal vascular occlusion\w*\b/],
+    ['rvo', 'retinal-vascular-occlusion', ['RVO'], 'retinal vein occlusion', /\b(retinal vein occlusion|rvo)\b/],
+    ['crvo', 'rvo', ['CRVO'], 'central retinal vein occlusion', /\b(central retinal vein occlusion|crvo)\b/],
+    ['brvo', 'rvo', ['BRVO', 'HRVO'], 'branch retinal vein occlusion', /\b((branch|hemi ?retinal|hemi) retinal vein occlusion|branch vein occlusion|brvo|hrvo)\b/],
+    ['rao', 'retinal-vascular-occlusion', [], 'retinal artery occlusion', /\bretinal artery occlusion\b/],
+    ['crao', 'rao', ['CRAO'], 'central retinal artery occlusion', /\b(central retinal artery occlusion|crao)\b/],
+    ['brao', 'rao', ['BRAO'], 'branch retinal artery occlusion', /\b(branch retinal artery occlusion|brao)\b/],
+    ['hypertensive-retinopathy', '', [], 'hypertensive retinopathy', /\bhypertensive retinopath\w*\b/],
+    ['cscr', '', ['CSCR', 'CSC'], 'central serous chorioretinopathy', /\b(central serous (chorio)?retinopath\w*|cscr|csc)\b/],
+    ['rd', '', [], 'retinal detachment', /\b(retinal detachment|detached retina)\b/],
+    ['rrd', 'rd', ['RRD'], 'rhegmatogenous retinal detachment', /\b(rhegmatogenous (retinal )?detachment|rrd)\b/],
+    ['trd', 'rd', ['TRD'], 'tractional retinal detachment', /\b(tractional (retinal )?detachment|trd)\b/],
+    ['exudative-rd', 'rd', [], 'exudative retinal detachment', /\bexudative retinal detachment\b/],
+    ['macular-hole', '', ['FTMH'], 'full thickness macular hole', /\b(macular hole|ftmh)\b/],
+    ['erm', '', ['ERM'], 'epiretinal membrane', /\b(epiretinal membrane|macular pucker|erm)\b/],
+    ['vmt', '', ['VMT'], 'vitreomacular traction', /\b(vitreomacular traction|vmt)\b/],
+    ['vitreous-hemorrhage', '', [], 'vitreous hemorrhage', /\bvitreous hemorrhage\b/],
+    ['rop', '', ['ROP'], 'retinopathy of prematurity', /\b(retinopathy of prematurity|rop)\b/],
+    ['retinitis-pigmentosa', '', [], 'retinitis pigmentosa', /\bretinitis pigmentosa\b/],
+    ['stargardt', '', [], 'stargardt disease', /\bstargardt\w*\b/],
+    ['best', '', [], 'best vitelliform macular dystrophy', /\b(vitelliform macular dystroph\w*|best disease)\b/],
+    ['coats', '', [], 'coats disease', /\bcoats\w* disease\b/],
+    ['myopic-maculopathy', '', [], 'pathologic myopia', /\b(pathologic(al)? myopia|myopic maculopath\w*|myopic choroidal neovascular\w*)\b/],
+    ['retinoblastoma', '', [], 'retinoblastoma', /\bretinoblastoma\w*\b/],
+    ['uveal-melanoma', '', [], 'uveal melanoma', /\b(uveal|choroidal|ciliary body|iris) melanoma\b/],
+    ['choroidal-nevus', '', [], 'choroidal nevus', /\bchoroidal nevus\b/],
+    ['uveitis', '', [], 'uveitis', /\b(uveitis|panuveitis)\b/],
+    ['anterior-uveitis', 'uveitis', ['AAU'], 'anterior uveitis', /\b(anterior uveitis|iritis|iridocyclitis|aau)\b/],
+    ['intermediate-uveitis', 'uveitis', [], 'intermediate uveitis', /\b(intermediate uveitis|pars planitis)\b/],
+    ['posterior-uveitis', 'uveitis', [], 'posterior uveitis', /\b(posterior uveitis|choroiditis|retinochoroiditis)\b/],
+    ['toxoplasmosis', 'posterior-uveitis', [], 'ocular toxoplasmosis', /\btoxoplasm\w*\b/],
+    ['cmv-retinitis', 'posterior-uveitis', [], 'cytomegalovirus retinitis', /\b(cmv|cytomegalovirus) retinitis\b/],
+    ['vkh', 'uveitis', ['VKH'], 'vogt koyanagi harada disease', /\b(vogt koyanagi harada|vkh)\b/],
+    ['behcet', 'uveitis', [], 'behcet disease', /\b(behcet\w*|beh et\w*)\b/],
+    ['endophthalmitis', '', [], 'endophthalmitis', /\bendophthalmitis\b/],
+    ['scleritis', '', [], 'scleritis', /\bscleritis\b/],
+    ['episcleritis', '', [], 'episcleritis', /\bepiscleritis\b/],
+    ['glaucoma', '', [], 'glaucoma', /\bglaucoma\w*\b/],
+    ['poag', 'glaucoma', ['POAG', 'OAG'], 'primary open angle glaucoma', /\b(open angle glaucoma\w*|poag|oag)\b/],
+    ['ntg', 'poag', ['NTG'], 'normal tension glaucoma', /\b((normal|low) (tension|pressure) glaucoma|ntg)\b/],
+    ['angle-closure', 'glaucoma', ['PACG', 'PACS', 'AACG'], 'primary angle closure glaucoma', /\b(angle closure( glaucoma)?|closed angle glaucoma|narrow angle\w*|pacg|pacs|aacg|pupillary block)\b/],
+    ['nvg', 'glaucoma', ['NVG'], 'neovascular glaucoma', /\b(neovascular glaucoma|nvg)\b/],
+    ['congenital-glaucoma', 'glaucoma', ['PCG'], 'primary congenital glaucoma', /\b((primary )?(congenital|infantile|childhood|juvenile) glaucoma|buphthalmos|pcg)\b/],
+    ['pseudoexfoliation', '', ['PXF', 'PEX'], 'pseudoexfoliation syndrome', /\b(pseudo ?exfoliation|exfoliation syndrome|pxf|pex)\b/],
+    ['pigment-dispersion', '', [], 'pigment dispersion syndrome', /\b(pigment dispersion|pigmentary glaucoma)\b/],
+    ['cataract', '', [], 'cataract', /\bcataract\w*\b/],
+    ['congenital-cataract', 'cataract', [], 'congenital cataract', /\b(congenital|pediatric|infantile|childhood) cataract\w*\b/],
+    ['posterior-subcapsular', 'cataract', ['PSC'], 'posterior subcapsular cataract', /\b(posterior subcapsular (cataract|opacit\w*)|psc)\b/],
+    ['nuclear-cataract', 'cataract', [], 'nuclear cataract', /\b(nuclear (sclerotic )?cataract|nuclear sclerosis)\b/],
+    ['cortical-cataract', 'cataract', [], 'cortical cataract', /\bcortical cataract\b/],
+    ['pco', '', ['PCO'], 'posterior capsule opacification', /\b(posterior capsul\w* opacif\w*|pco)\b/],
+    ['ectopia-lentis', '', [], 'ectopia lentis', /\b(ectopia lentis|lens (sub)?luxation|(dislocated|subluxed) lens)\b/],
+    ['keratitis', '', [], 'infectious keratitis', /\b(keratitis|corneal ulcer\w*)\b/],
+    ['bacterial-keratitis', 'keratitis', [], 'bacterial keratitis', /\b(bacterial|pseudomonas|staphylococcal|pneumococcal) (keratitis|corneal ulcer\w*)\b/],
+    ['fungal-keratitis', 'keratitis', [], 'fungal keratitis', /\b((fungal|mycotic|fusarium|aspergillus|candida) (keratitis|corneal ulcer\w*)|keratomycosis)\b/],
+    ['hsv-keratitis', 'keratitis', [], 'herpes simplex keratitis', /\b(herpe\w* (simplex )?keratitis|hsv keratitis|dendritic (ulcer|keratitis)|geographic ulcer)\b/],
+    ['acanthamoeba', 'keratitis', [], 'acanthamoeba keratitis', /\bacanthamoeb\w*\b/],
+    ['hzo', '', ['HZO'], 'herpes zoster ophthalmicus', /\b(herpes zoster ophthalmicus|hzo)\b/],
+    ['keratoconus', '', [], 'keratoconus', /\b(keratoconus|corneal ectasia|pellucid marginal)\b/],
+    ['fuchs', '', ['FECD'], 'fuchs endothelial corneal dystrophy', /\b(fuchs\w* (endothelial )?(corneal )?dystroph\w*|fecd)\b/],
+    ['corneal-abrasion', '', [], 'corneal abrasion', /\bcorneal abrasion\w*\b/],
+    ['pterygium', '', [], 'pterygium', /\bpterygi\w*\b/],
+    ['pinguecula', '', [], 'pinguecula', /\bpinguecul\w*\b/],
+    ['ossn', '', ['OSSN'], 'ocular surface squamous neoplasia', /\b(ocular surface squamous neoplasia|ossn|conjunctival (squamous|intraepithelial) (cell )?(carcinoma|neoplasia))\b/],
+    ['conjunctivitis', '', [], 'conjunctivitis', /\b(conjunctivitis|keratoconjunctivitis)\b/],
+    ['allergic-conjunctivitis', 'conjunctivitis', ['VKC', 'AKC'], 'allergic conjunctivitis', /\b((allergic|vernal|atopic|giant papillary) (kerato)?conjunctivitis|vkc|akc)\b/],
+    ['bacterial-conjunctivitis', 'conjunctivitis', [], 'bacterial conjunctivitis', /\b(bacterial|gonococcal|chlamydial) (kerato)?conjunctivitis\b/],
+    ['viral-conjunctivitis', 'conjunctivitis', ['EKC'], 'viral conjunctivitis', /\b((viral|adenovir\w*) (kerato)?conjunctivitis|epidemic keratoconjunctivitis|ekc)\b/],
+    ['dry-eye', '', ['KCS', 'MGD'], 'dry eye disease', /\b(dry eye\w*|keratoconjunctivitis sicca|kcs|meibomian gland dysfunction|mgd)\b/],
+    ['blepharitis', '', [], 'blepharitis', /\bblepharitis\b/],
+    ['chalazion', '', [], 'chalazion', /\bchalazi\w*\b/],
+    ['hordeolum', '', [], 'hordeolum', /\b(hordeol\w*|stye)\b/],
+    ['ptosis', '', [], 'ptosis', /\b(blepharo)?ptosis\b/],
+    ['ectropion', '', [], 'ectropion', /\bectropion\b/],
+    ['entropion', '', [], 'entropion', /\bentropion\b/],
+    ['eyelid-bcc', '', [], 'eyelid basal cell carcinoma', /\bbasal cell carcinoma\b/],
+    ['thyroid-eye-disease', '', [], 'thyroid eye disease', /\b(thyroid eye disease|graves\w* (ophthalmopathy|orbitopathy|eye disease)|thyroid (associated )?orbitopathy|dysthyroid)\b/],
+    ['orbital-cellulitis', '', [], 'orbital cellulitis', /\b(orbital|postseptal) cellulitis\b/],
+    ['preseptal-cellulitis', '', [], 'preseptal cellulitis', /\b(preseptal|periorbital) cellulitis\b/],
+    ['orbital-fracture', '', [], 'orbital fracture', /\b(orbital (floor |wall )?fracture|blow ?out fracture)\b/],
+    ['dacryocystitis', '', [], 'dacryocystitis', /\bdacryocystitis\b/],
+    ['nldo', '', ['NLDO'], 'nasolacrimal duct obstruction', /\b(nasolacrimal duct obstruction|nldo)\b/],
+    ['iih', '', ['IIH'], 'idiopathic intracranial hypertension', /\b(idiopathic intracranial hypertension|pseudotumor cerebri|iih)\b/],
+    ['papilledema', 'iih', [], 'papilledema', /\bpapill?edema\b/],
+    ['optic-neuritis', '', [], 'optic neuritis', /\b(optic neuritis|retrobulbar neuritis)\b/],
+    ['ischemic-optic-neuropathy', '', ['AION'], 'anterior ischemic optic neuropathy', /\b(aion|ischemic optic neuropath\w*)\b/],
+    ['naion', 'ischemic-optic-neuropathy', ['NAION'], 'nonarteritic anterior ischemic optic neuropathy', /\b(naion|nonarteritic (anterior )?ischemic optic neuropath\w*)\b/],
+    ['aaion', 'ischemic-optic-neuropathy', ['AAION', 'GCA'], 'arteritic anterior ischemic optic neuropathy', /\b(aaion|arteritic (anterior )?ischemic optic neuropath\w*|giant cell arteritis|gca)\b/],
+    ['optic-atrophy', '', [], 'optic atrophy', /\boptic atrophy\b/],
+    ['strabismus', '', [], 'strabismus', /\b(strabismus|squint|heterotropia)\b/],
+    ['esotropia', 'strabismus', [], 'esotropia', /\besotropi\w*\b/],
+    ['exotropia', 'strabismus', [], 'exotropia', /\bexotropi\w*\b/],
+    ['hypertropia', 'strabismus', [], 'hypertropia', /\bhypertropi\w*\b/],
+    ['third-nerve-palsy', '', [], 'third nerve palsy', /\b((third|3rd|oculomotor) (cranial )?nerve pals\w*|cn ?iii pals\w*)\b/],
+    ['fourth-nerve-palsy', '', [], 'fourth nerve palsy', /\b((fourth|4th|trochlear) (cranial )?nerve pals\w*|cn ?iv pals\w*)\b/],
+    ['sixth-nerve-palsy', '', [], 'sixth nerve palsy', /\b((sixth|6th|abducens) (cranial )?nerve pals\w*|cn ?vi pals\w*)\b/],
+    ['amblyopia', '', [], 'amblyopia', /\bamblyopi\w*\b/],
+    ['hyphema', '', [], 'hyphema', /\bhyphema\b/],
+    ['open-globe', '', [], 'open globe injury', /\b(open globe|globe rupture|ruptured globe|penetrating (eye|ocular) injur\w*)\b/],
+    ['chemical-injury', '', [], 'chemical eye injury', /\b(chemical|alkali|acid) (burn|injur\w*)\b/],
+    ['coloboma', '', [], 'coloboma', /\bcolobom\w*\b/],
+    ['aniridia', '', [], 'aniridia', /\baniridia\b/]
+].map(([id, parent, abbreviations, name, pattern]) => Object.freeze({ id, parent, abbreviations, name, pattern }));
+const OPHTHALMIC_CONDITION_BY_ID = new Map(OPHTHALMIC_CONDITIONS.map(condition => [condition.id, condition]));
+const OPHTHALMIC_ABBREVIATION_NAMES = new Map(OPHTHALMIC_CONDITIONS.flatMap(condition =>
+    condition.abbreviations.map(abbreviation => [abbreviation, condition.name])));
+
+// Words that name anatomy, imaging or the photo itself. Sharing only these
+// with a topic ("macula", "OCT", "fundus") does not make a photo relevant.
+const GENERIC_CLINICAL_IMAGE_TOKENS = new Set(['eye', 'retina', 'retinal', 'macula', 'macular', 'cornea', 'corneal',
+    'optic', 'nerve', 'disc', 'disk', 'len', 'lens', 'iri', 'iris', 'pupil', 'fundu', 'fundus', 'choroid', 'choroidal',
+    'vitreou', 'vitreous', 'conjunctiva', 'conjunctival', 'sclera', 'scleral', 'eyelid', 'lid', 'orbit', 'orbital',
+    'anterior', 'posterior', 'segment', 'chamber', 'angle', 'visual', 'vision', 'field', 'image', 'imag', 'scan',
+    'oct', 'slit', 'lamp', 'left', 'right', 'acute', 'chronic', 'primary', 'secondary', 'bilateral', 'unilateral',
+    'central', 'branch', 'peripheral', 'case', 'report', 'year', 'old', 'male', 'female', 'woman', 'man', 'child',
+    'figure', 'fig', 'show', 'showing', 'normal', 'human', 'color', 'colour', 'photograph', 'photo', 'view',
+    'tomography', 'optical', 'coherence', 'angiography', 'retinopathy', 'retinopath', 'disease', 'syndrome', 'edema']);
+
+// British spellings and joined "non-" prefixes, so captions and topics are
+// compared in one spelling ("papilloedema" = "papilledema").
+function canonicalizeOphthalmicText(value) {
+    return normalizeClinicalImageSearchText(value)
+        .replace(/oedema/g, 'edema')
+        .replace(/aem/g, 'em')
+        .replace(/paed/g, 'ped')
+        .replace(/tumour/g, 'tumor')
+        .replace(/colour/g, 'color')
+        .replace(/(\w)isation\b/g, '$1ization')
+        .replace(/\bnon (?=[a-z])/g, 'non');
+}
+
+function getAncestorConditionIds(id) {
+    const ancestors = [];
+    let current = OPHTHALMIC_CONDITION_BY_ID.get(id);
+    while (current?.parent && !ancestors.includes(current.parent)) {
+        ancestors.push(current.parent);
+        current = OPHTHALMIC_CONDITION_BY_ID.get(current.parent);
+    }
+    return ancestors;
+}
+
+// The most specific conditions a text names: "anterior uveitis" yields
+// anterior-uveitis, not also its parent uveitis.
+function detectOphthalmicConditions(value) {
+    const text = canonicalizeOphthalmicText(value);
+    if (!text) return [];
+    const found = OPHTHALMIC_CONDITIONS.filter(condition => condition.pattern.test(text)).map(condition => condition.id);
+    const covered = new Set(found.flatMap(getAncestorConditionIds));
+    return found.filter(id => !covered.has(id));
+}
+
+function areOphthalmicConditionsRelated(a, b) {
+    return a === b || getAncestorConditionIds(a).includes(b) || getAncestorConditionIds(b).includes(a);
+}
+
+// Spell out condition abbreviations for web searches ("DME" finds far fewer
+// captioned photos than "diabetic macular edema"). Only upper-case
+// abbreviations are expanded, so names such as "Rao" are left alone.
+function expandOphthalmicAbbreviations(value) {
+    return String(value || '').replace(/\b[A-Z]{2,5}\b/g, word => OPHTHALMIC_ABBREVIATION_NAMES.get(word) || word);
+}
+
 function scoreClinicalImageRelevance(image, topic) {
-    const metadata = normalizeClinicalImageSearchText([
+    const metadata = canonicalizeOphthalmicText([
         image?.alt,
         image?.searchMetadata,
         image?.description,
         image?.categories
     ].filter(Boolean).join(' '));
-    const hardRejected = !metadata || NON_PHOTO_IMAGE_PATTERN.test(metadata) || NON_HUMAN_IMAGE_PATTERN.test(metadata);
+    // Imaging maps (corneal topography, OCT thickness, field deviation) are
+    // clinical investigations, not the geographic maps the photo filter drops.
+    const photoFilterText = metadata.replace(/\b(topograph\w*|tomograph\w*|pachymetr\w*|thickness|elevation|curvature|axial|tangential|deviation|probability|grey ?scale|oct|sagittal) maps?\b/g, ' ');
+    const hardRejected = !metadata || NON_PHOTO_IMAGE_PATTERN.test(photoFilterText) || NON_HUMAN_IMAGE_PATTERN.test(metadata);
     const strongMatches = new Set(metadata.match(OPHTHALMIC_IMAGE_STRONG_PATTERN) || []).size;
     const contextMatches = new Set(metadata.match(OPHTHALMIC_IMAGE_CONTEXT_PATTERN) || []).size;
     const clinicalMatches = new Set(metadata.match(CLINICAL_IMAGE_PATTERN) || []).size;
@@ -14005,7 +14186,22 @@ function scoreClinicalImageRelevance(image, topic) {
         || (candidateToken.length >= 4 && topicToken.startsWith(candidateToken))
     ));
     const hasOphthalmicAnchor = strongMatches > 0 || (contextMatches > 0 && clinicalMatches > 0);
-    const hasTopicMatch = topicTokens.length === 0 || topicMatches.length > 0;
+    // Condition check: when both the topic and the caption name a specific
+    // condition, they must be the same one or one must contain the other.
+    // A caption naming only a look-alike (CRAO for CRVO) is rejected.
+    const topicConditions = detectOphthalmicConditions(topic);
+    const imageConditions = detectOphthalmicConditions(metadata);
+    const exactConditionMatch = imageConditions.some(id => topicConditions.includes(id));
+    const relatedConditionMatch = exactConditionMatch
+        || imageConditions.some(id => topicConditions.some(topicId => areOphthalmicConditionsRelated(id, topicId)));
+    const conditionConflict = topicConditions.length > 0 && imageConditions.length > 0 && !relatedConditionMatch;
+    // Without a named condition, at least one shared word must be more than
+    // anatomy or imaging ("macula", "OCT"), unless the topic has nothing else.
+    const specificTopicTokens = topicTokens.filter(token => !GENERIC_CLINICAL_IMAGE_TOKENS.has(token));
+    const specificTopicMatches = topicMatches.filter(token => !GENERIC_CLINICAL_IMAGE_TOKENS.has(token));
+    const hasTopicMatch = relatedConditionMatch
+        || topicTokens.length === 0
+        || (specificTopicTokens.length ? specificTopicMatches.length > 0 : topicMatches.length > 0);
     const negatedTopicMatch = topicTokens.some(topicToken => candidateTokenList.some((candidateToken, index) => {
         const tokenMatches = candidateToken === topicToken
             || (topicToken.length >= 4 && candidateToken.startsWith(topicToken))
@@ -14024,13 +14220,21 @@ function scoreClinicalImageRelevance(image, topic) {
     const trustedJournalBoost = image?.trustedJournal ? 10 : 0;
     const journalFigureBoost = image?.journalFigure ? 4 : 0;
     const modalityBoost = modalityMatches.length * 6;
+    const conditionBoost = exactConditionMatch ? 12 : relatedConditionMatch ? 6 : 0;
+    const coverageBoost = specificTopicTokens.length
+        ? Math.round(6 * specificTopicMatches.length / specificTopicTokens.length) : 0;
     const score = strongMatches * 5 + contextMatches * 2 + clinicalMatches * 2 + topicMatches.length * 4
-        + trustedJournalBoost + journalFigureBoost + modalityBoost;
+        + trustedJournalBoost + journalFigureBoost + modalityBoost + conditionBoost + coverageBoost;
     const minimumScore = topicTokens.length ? 7 : 5;
     return {
-        accepted: !hardRejected && !genericNoise && !negatedTopicMatch && hasOphthalmicAnchor && hasTopicMatch && score >= minimumScore,
+        accepted: !hardRejected && !genericNoise && !negatedTopicMatch && !conditionConflict
+            && (hasOphthalmicAnchor || (imageConditions.length > 0 && (detectedModalities.length > 0 || clinicalMatches > 0)))
+            && hasTopicMatch && score >= minimumScore,
         score,
         topicMatches,
+        topicConditions,
+        imageConditions,
+        conditionConflict,
         topicTokenCount: topicTokens.length,
         strongMatches,
         contextMatches,
@@ -14752,7 +14956,7 @@ function attachRelevantWebClinicalImages(data, { onProgress = null } = {}) {
 async function findMissingPosterPhotos(data, onProgress) {
     await restorePosterPhotos(data);
     const baseTopic = getClinicalImageSearchTopic(data);
-    const topicCore = buildCitationSearchQuery(baseTopic, '', false).split(/\s+/).slice(0, 6).join(' ');
+    const topicCore = buildCitationSearchQuery(expandOphthalmicAbbreviations(baseTopic), '', false).split(/\s+/).slice(0, 6).join(' ');
     // Remove previously fetched web images that fail the stricter ocular
     // metadata gate. Non-web and user-imported clinical images are never
     // touched.
@@ -14769,7 +14973,7 @@ async function findMissingPosterPhotos(data, onProgress) {
     }))
         .filter(({ sectionIndex }) => !getSectionWebClinicalImages(data, sectionIndex).some(image => !failedPhotoUrls.has(image.dataUrl)));
     let broaderSearch;
-    const broaderCandidates = () => broaderSearch ||= searchFlexibleClinicalImages(baseTopic, 18).catch(() => []);
+    const broaderCandidates = () => broaderSearch ||= searchFlexibleClinicalImages(expandOphthalmicAbbreviations(baseTopic), 18).catch(() => []);
     const newImages = [];
     let completed = 0;
     for (let start = 0; start < targets.length; start += 3) {

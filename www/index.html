@@ -36,8 +36,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet"
         href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap" />
-    <link rel="stylesheet" href="style.css?v=2026120601">
-    <link rel="stylesheet" href="ophthalmic-pulse.css?v=2026120601">
+    <link rel="stylesheet" href="style.css?v=2026120901">
+    <link rel="stylesheet" href="ophthalmic-pulse.css?v=2026120901">
     <link rel="stylesheet" href="mobile-iap.css?v=2026061701">
     <!-- Import map for ES modules - works on hosted servers -->
     <script type="importmap">
@@ -311,6 +311,9 @@
                     <a href="qa-generator.html" class="icon-btn" id="qa-btn" data-label="Q&amp;A" title="Q&A Generator (Viva & OSCE)">
                         <span class="material-symbols-rounded">quiz</span>
                     </a>
+                    <a href="https://genododi.github.io/drmahmoud/emr/#request" class="icon-btn" id="emr-btn" data-label="EMR" title="OphthaEMR: patient records for eye clinics" target="_blank" rel="noopener">
+                        <span class="material-symbols-rounded">clinical_notes</span>
+                    </a>
                     <button class="icon-btn" id="library-btn" data-label="Library" title="Open Library">
                         <span class="material-symbols-rounded">inventory_2</span>
                     </button>
@@ -328,6 +331,7 @@
                         <p id="desk-paper">Read the latest ophthalmology papers and their original sources.</p>
                         <button type="button" id="desk-research">Browse papers <span aria-hidden="true">→</span></button>
                     </article>
+                    <p class="desk-emr">Run an eye clinic? <a href="https://genododi.github.io/drmahmoud/emr/#request" target="_blank" rel="noopener">OphthaEMR</a> keeps patient records, prescriptions and printouts in one place. <a href="https://genododi.github.io/drmahmoud/emr/#request" target="_blank" rel="noopener">Request access <span aria-hidden="true">→</span></a></p>
                 </section>
                 <!-- Infographic content will be injected here -->
             </div>
@@ -1207,7 +1211,7 @@
     <script src="mobile-iap.js?v=2026061701"></script>
     <script src="published-data.js"></script>
     <script src="model-catalog.js"></script>
-    <script src="ophthalmic-pulse.js?v=2026120601"></script>
+    <script src="ophthalmic-pulse.js?v=2026120901"></script>
     <script>
         // On small screens the editor is a drawer over the reading room.
         if (matchMedia('(max-width: 768px)').matches) {
@@ -1215,7 +1219,7 @@
             document.querySelector('.app-container').classList.add('sidebar-collapsed');
         }
     </script>
-    <script type="module" src="script.js?v=2026120601"></script>
+    <script type="module" src="script.js?v=2026120901"></script>
     <div style="text-align:center;padding:8px 8px 62px;font-size:11px;color:#94a3b8;opacity:0.6;">v2026.09.01.04</div>
     <script>
         if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.() && location.protocol !== 'file:') {

@@ -1,0 +1,13 @@
+{
+  "name": "ophthalmic-gemini-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.1"
+  }
+}

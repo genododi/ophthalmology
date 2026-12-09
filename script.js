@@ -313,6 +313,55 @@ function recordGeminiKeyBlocked(id) {
     renderGeminiKeyPool();
 }
 
+// Free generation through the site's relay Worker (workers/gemini-relay),
+// used only when the visitor has no Gemini key of their own.
+const GEMINI_RELAY_KEY = 'relay:free';
+
+function getGeminiRelayUrl() {
+    const config = globalThis.OphthalmicGeminiRelay;
+    if (!config?.url || !Array.isArray(config.origins) || !config.origins.includes(globalThis.location?.origin)) return '';
+    try {
+        const url = new URL(config.url);
+        return url.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(url.hostname) ? url.href.replace(/\/+$/, '') : '';
+    } catch {
+        return '';
+    }
+}
+
+function canUseFreeGemini() {
+    return !getGeminiApiKeyRotation().length && Boolean(getGeminiRelayUrl());
+}
+
+function getGeminiGenerateRequest(modelName, apiKey, body) {
+    const path = `/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+    if (apiKey === GEMINI_RELAY_KEY) {
+        return { url: getGeminiRelayUrl() + path, options: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body } };
+    }
+    return {
+        url: `https://generativelanguage.googleapis.com${path}`,
+        options: { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body }
+    };
+}
+
+let freeGeminiQuotaRequest = null;
+function refreshFreeGeminiQuota() {
+    const relay = getGeminiRelayUrl();
+    if (!relay) return Promise.resolve(null);
+    freeGeminiQuotaRequest = fetch(`${relay}/quota`, { signal: globalThis.AbortSignal?.timeout?.(6000) })
+        .then(response => response.ok ? response.json() : null)
+        .catch(() => null);
+    return freeGeminiQuotaRequest;
+}
+
+function noteFreeGeminiQuota(response) {
+    const remaining = Number(response?.headers?.get?.('X-Quota-Remaining'));
+    const limit = Number(response?.headers?.get?.('X-Quota-Limit'));
+    if (Number.isFinite(remaining) && Number.isFinite(limit) && limit > 0) {
+        freeGeminiQuotaRequest = Promise.resolve({ remaining, limit });
+        if (getSelectedGenerationSource() === 'gemini') updateGenerationSourceUI();
+    }
+}
+
 function getGeminiApiKeyRotation() {
     const selected = getSelectedGeminiKeyRecord();
     if (!selected) return [];
@@ -418,7 +467,16 @@ function updateGenerationSourceUI() {
     } else if (source === 'web-llm') {
         generationSourceHint.textContent = 'MedGemma 2 E4B runs locally with WebGPU. Compact mode is available without credentials.';
     } else if (source === 'gemini') {
-        generationSourceHint.textContent = 'Use a browser-side Gemini API key for direct in-app generation.';
+        if (canUseFreeGemini()) {
+            const base = 'Free: no key needed. A few infographics a day per visitor, shared across the site. Do not include patient names or other identifying details; Google may use free-tier prompts to improve its products. Add your own free Gemini key below for more.';
+            generationSourceHint.textContent = base;
+            (freeGeminiQuotaRequest || refreshFreeGeminiQuota()).then(quota => {
+                if (!quota || getSelectedGenerationSource() !== 'gemini' || !canUseFreeGemini()) return;
+                generationSourceHint.textContent = `Free: no key needed. ${quota.remaining} of ${quota.limit} free infographics left for you today. Do not include patient names or other identifying details; Google may use free-tier prompts to improve its products. Add your own free Gemini key below for more.`;
+            });
+        } else {
+            generationSourceHint.textContent = 'Use a browser-side Gemini API key for direct in-app generation.';
+        }
     } else {
         generationSourceHint.textContent = 'Use a browser-side OpenAI API key for direct in-app generation.';
     }
@@ -529,8 +587,9 @@ function initHuggingFaceAutoModel() {
 
 function initGenerationSourceSelector() {
     const preferred = localStorage.getItem('ophthalmic-generation-source');
+    // First-time visitors start on free Gemini when the relay is set up.
     const choice = ['qwen','gemini','openai','web-llm'].includes(preferred) ? preferred
-        : 'qwen';
+        : getGeminiRelayUrl() ? 'gemini' : 'qwen';
     const selected = document.querySelector(`input[name="generation-source"][value="${choice}"]`);
     if (selected) selected.checked = true;
     document.querySelectorAll('input[name="generation-source"]').forEach(input => {
@@ -7857,7 +7916,7 @@ generateBtn.addEventListener('click', async () => {
         return;
     }
 
-    if (generationSource === 'gemini' && !getGeminiApiKeyRotation().length) {
+    if (generationSource === 'gemini' && !getGeminiApiKeyRotation().length && !canUseFreeGemini()) {
         alert('Please add a Gemini API key or switch Generation Source to Web LLM');
         return;
     }
@@ -7962,7 +8021,10 @@ generateBtn.addEventListener('click', async () => {
             : (error.message || 'Something went wrong.');
         const isQuota = generationSource === 'gemini' && isGeminiRateLimitError(error);
         const retrySeconds = Math.ceil((Number(error?.retryAfterMs) || 0) / 1000);
-        const hint = isQuota
+        // The free relay explains its own limits in plain words.
+        const hint = error?.freeRelay && error?.message
+            ? escapeHtml(getGeminiErrorMessage(error))
+            : isQuota
             ? `${error?.dailyQuota
                 ? 'This Gemini project has reached its daily quota. Try again after Google resets the quota.'
                 : `Gemini's free-tier request limit is temporarily exhausted.${retrySeconds ? ` Google requested a wait of about ${retrySeconds} seconds.` : ' Please wait briefly before retrying.'}`}
@@ -9037,6 +9099,9 @@ async function createGeminiHttpError(response) {
 
 async function generateInfographicDataWithKeyRotation(topic) {
     const rotation = getGeminiApiKeyRotation();
+    if (!rotation.length && canUseFreeGemini()) {
+        return generateInfographicData(GEMINI_RELAY_KEY, topic, { maxRateLimitRetries: 0 });
+    }
     if (!rotation.length) throw new Error('No Gemini API keys are available.');
 
     const unblockedKeys = rotation.filter(keyRecord => !keyRecord.blocked);
@@ -9108,7 +9173,8 @@ async function generateInfographicDataWithKeyRotation(topic) {
 }
 
 async function generateInfographicData(apiKey, topic, requestOptions = {}) {
-    const modelsToTry = await OphthalmicModels.candidates('gemini', apiKey);
+    const viaRelay = apiKey === GEMINI_RELAY_KEY;
+    const modelsToTry = await OphthalmicModels.candidates('gemini', viaRelay ? '' : apiKey);
 
     let lastError = null;
     const topicMode = isTopicMode(topic);
@@ -9183,14 +9249,8 @@ User Topic/Text: "${topic}"`;
                 }
             });
 
-            const resp = await fetchGeminiWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-goog-api-key': apiKey
-                },
-                body
-            }, {
+            const request = getGeminiGenerateRequest(modelName, apiKey, body);
+            const resp = await fetchGeminiWithRetry(request.url, request.options, {
                 // Do not spend several retries on an overloaded primary model.
                 // Fail over immediately and reserve backoff retries for the
                 // final Flash-Lite capacity fallback.
@@ -9208,6 +9268,7 @@ User Topic/Text: "${topic}"`;
                 }
             });
 
+            if (viaRelay) noteFreeGeminiQuota(resp);
             if (!resp.ok) {
                 throw await createGeminiHttpError(resp);
             }
@@ -9236,6 +9297,9 @@ User Topic/Text: "${topic}"`;
             else console.warn(`Failed with model ${modelName}:`, error);
             lastError = error;
             if (isGeminiCredentialError(error) || isGeminiProjectAccessDeniedError(error)) throw error;
+            // The relay's own limits apply to every model; do not try the next one.
+            if (viaRelay) error.freeRelay = true;
+            if (viaRelay && [400, 403, 413, 429].includes(Number(error?.status))) throw error;
             if (isGeminiRateLimitError(error) && modelIndex < modelsToTry.length - 1) {
                 showToast(`${modelName} reached its quota. Trying ${modelsToTry[modelIndex + 1]}…`, 'warning');
                 continue;
@@ -10986,7 +11050,8 @@ async function callGeminiForStudioTool(prompt, fallbackFn = null) {
     }
     // Prefer the key-pool record; fall back to any legacy #api-key input
     const poolRecord = getSelectedGeminiKeyRecord();
-    const apiKey = poolRecord?.key?.trim() || document.getElementById('api-key')?.value?.trim() || '';
+    const apiKey = poolRecord?.key?.trim() || document.getElementById('api-key')?.value?.trim() || (canUseFreeGemini() ? GEMINI_RELAY_KEY : '');
+    const viaRelay = apiKey === GEMINI_RELAY_KEY;
 
     if (!apiKey) {
         console.log('No Gemini API key in pool, using fallback method');
@@ -10994,7 +11059,7 @@ async function callGeminiForStudioTool(prompt, fallbackFn = null) {
     }
 
     try {
-        const modelsToTry = await OphthalmicModels.candidates('gemini', apiKey);
+        const modelsToTry = await OphthalmicModels.candidates('gemini', viaRelay ? '' : apiKey);
 
         let lastError = null;
 
@@ -11006,18 +11071,13 @@ async function callGeminiForStudioTool(prompt, fallbackFn = null) {
                     contents: [{ role: 'user', parts: [{ text: prompt }] }],
                     generationConfig: { maxOutputTokens: 4096 }
                 });
-                const resp = await fetchGeminiWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-goog-api-key': apiKey
-                    },
-                    body
-                }, {
+                const request = getGeminiGenerateRequest(modelName, apiKey, body);
+                const resp = await fetchGeminiWithRetry(request.url, request.options, {
                     retries: modelIndex < modelsToTry.length - 1 ? 0 : 2,
                     baseDelayMs: 1800,
-                    maxRateLimitRetries: modelIndex < modelsToTry.length - 1 ? 0 : 1
+                    maxRateLimitRetries: modelIndex < modelsToTry.length - 1 || viaRelay ? 0 : 1
                 });
+                if (viaRelay) noteFreeGeminiQuota(resp);
                 if (!resp.ok) {
                     throw await createGeminiHttpError(resp);
                 }
@@ -11030,6 +11090,7 @@ async function callGeminiForStudioTool(prompt, fallbackFn = null) {
                 console.log(`Model ${modelName} failed:`, err.message);
                 lastError = err;
                 if (isGeminiCredentialError(err) || isGeminiProjectAccessDeniedError(err)) break;
+                if (viaRelay && [400, 403, 413, 429].includes(Number(err?.status))) throw err;
                 if (isGeminiRateLimitError(err) && modelIndex < modelsToTry.length - 1) continue;
                 if (isGeminiRateLimitError(err)) break;
             }

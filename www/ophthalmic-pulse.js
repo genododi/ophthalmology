@@ -375,7 +375,8 @@
         const panel = document.getElementById('pulse-panel-research');
         if (!panel) return;
         const papers = state.feed?.research || [];
-        panel.innerHTML = journalClub(papers) || '<p class="pulse-empty">No research papers are available yet.</p>';
+        const gazette = '<p class="pulse-gazette-link"><button type="button" class="pulse-secondary-action" data-open-gazette><span class="material-symbols-rounded">newspaper</span>Read Q1 &amp; Q2 papers as a newspaper</button></p>';
+        panel.innerHTML = gazette + (journalClub(papers) || '<p class="pulse-empty">No research papers are available yet.</p>');
         const headline = document.getElementById('desk-paper');
         if (headline && papers.length) headline.textContent = papers[0].title;
         const date = document.getElementById('desk-date');
@@ -447,6 +448,9 @@
     function wireInteractions() {
         document.getElementById('ophthalmic-pulse-btn')?.addEventListener('click', () => openDialog('events'));
         document.getElementById('desk-research')?.addEventListener('click', () => openDialog('research'));
+        document.getElementById('pulse-panel-research')?.addEventListener('click', event => {
+            if (event.target.closest('[data-open-gazette]')) closeDialog();
+        });
         document.getElementById('pulse-ticker-pause').addEventListener('click', () => {
             state.tickerPaused = !state.tickerPaused;
             startTicker();

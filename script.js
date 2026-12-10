@@ -1974,6 +1974,48 @@ function keepLibraryItem(item) {
     return !(/^daily_\d{8}$/.test(item?.id) && /^Ophthalmology Evidence Radar\b/i.test(item.title || item.data?.title || ''));
 }
 
+// Read and bookmark flags change every time someone browses the library.
+// Writing them into the single library record meant re-saving every
+// infographic (about 14 MB) on each tap, which made phone browsers run out
+// of memory and reload the page. They are kept in a small separate record
+// until the next full save of the library includes them.
+const LIBRARY_ITEM_STATE_KEY = 'opth_library_item_state_v1';
+
+function readLibraryItemState() {
+    try {
+        const state = JSON.parse(localStorage.getItem(LIBRARY_ITEM_STATE_KEY) || '{}');
+        return state && typeof state === 'object' && !Array.isArray(state) ? state : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveLibraryItemState(item) {
+    if (!item || item.id === undefined || item.id === null) return;
+    const state = readLibraryItemState();
+    state[String(item.id)] = { read: Boolean(item.read), bookmarked: Boolean(item.bookmarked) };
+    try {
+        localStorage.setItem(LIBRARY_ITEM_STATE_KEY, JSON.stringify(state));
+    } catch {
+        // Storage full or blocked: fall back to saving the whole library.
+        saveLibraryToIDB(getLibraryCache());
+        return;
+    }
+    window.dispatchEvent(new CustomEvent('library:changed'));
+}
+
+function applyLibraryItemState(library) {
+    const state = readLibraryItemState();
+    if (!Object.keys(state).length) return library;
+    (library || []).forEach(item => {
+        const saved = state[String(item?.id)];
+        if (!saved) return;
+        item.read = Boolean(saved.read);
+        item.bookmarked = Boolean(saved.bookmarked);
+    });
+    return library;
+}
+
 async function saveLibraryToIDB(library) {
     if (library.some(item => !keepLibraryItem(item))) library = library.filter(keepLibraryItem);
     healSavedInfographicLibrary(library);
@@ -1983,10 +2025,13 @@ async function saveLibraryToIDB(library) {
     try {
         const db = await openLibraryIDB();
         const tx = db.transaction(LIBRARY_IDB_STORE, 'readwrite');
+        const stateBefore = localStorage.getItem(LIBRARY_ITEM_STATE_KEY);
         tx.objectStore(LIBRARY_IDB_STORE).put({ key: 'main', data: library });
         await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
         db.close();
         try { localStorage.removeItem(LIBRARY_KEY); } catch(e) {}
+        // The full record now holds the current read and bookmark flags.
+        try { if (localStorage.getItem(LIBRARY_ITEM_STATE_KEY) === stateBefore) localStorage.removeItem(LIBRARY_ITEM_STATE_KEY); } catch(e) {}
         // Every successful local save is queued for a durable server sync. The
         // queue coalesces rapid edits and retries automatically after a server
         // or network interruption, so no locally saved infographic is skipped.
@@ -2005,7 +2050,7 @@ async function loadLibraryFromIDB() {
         const result = await new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = rej; });
         db.close();
         if (result && result.data) {
-            _libraryCache = result.data.filter(keepLibraryItem);
+            _libraryCache = applyLibraryItemState(result.data.filter(keepLibraryItem));
             if (_libraryCache.length !== result.data.length) await saveLibraryToIDB(_libraryCache);
             try { localStorage.removeItem(LIBRARY_KEY); } catch(e) {}
             return _libraryCache;
@@ -2016,7 +2061,7 @@ async function loadLibraryFromIDB() {
     const lsData = localStorage.getItem(LIBRARY_KEY);
     if (lsData) {
         try {
-            _libraryCache = JSON.parse(lsData);
+            _libraryCache = applyLibraryItemState(JSON.parse(lsData));
             saveLibraryToIDB(_libraryCache);
             return _libraryCache;
         } catch(e) {}
@@ -4678,8 +4723,8 @@ function setupKnowledgeBase() {
             syncFromServer(true); // Silent sync
         }
 
-        renderLibraryList();
         modal.classList.add('active');
+        renderLibraryList();
         
         // Auto-scroll to last opened item
         setTimeout(() => {
@@ -4702,6 +4747,13 @@ function setupKnowledgeBase() {
     const sidebarLibraryBtn = document.getElementById('sidebar-library-btn');
     if (sidebarLibraryBtn) {
         sidebarLibraryBtn.addEventListener('click', openLibrary);
+    }
+
+    // Free the card list whenever the library closes, however it closes.
+    if (modal && listContainer) {
+        new MutationObserver(() => {
+            if (!modal.classList.contains('active') && listContainer.childElementCount) listContainer.replaceChildren();
+        }).observe(modal, { attributes: true, attributeFilter: ['class'] });
     }
 
     // CLOSE LIBRARY
@@ -5063,6 +5115,9 @@ function setupKnowledgeBase() {
     }
 
     function renderLibraryList() {
+        // 906 cards are about 17,000 elements. Build them only while the
+        // library is open; opening it always renders afresh.
+        if (!modal.classList.contains('active')) return;
         const library = getLibraryCache();
 
         // Ensure IDs are assigned (Migration check)
@@ -5759,7 +5814,7 @@ function setupKnowledgeBase() {
                     const targetItem = library.find(i => String(i.id) === id);
                     if (targetItem) {
                         targetItem.bookmarked = !targetItem.bookmarked;
-                        saveLibraryToIDB(library);
+                        saveLibraryItemState(targetItem);
                         renderLibraryList();
                     }
                 });
@@ -5773,7 +5828,7 @@ function setupKnowledgeBase() {
                     const targetItem = library.find(i => String(i.id) === id);
                     if (targetItem) {
                         targetItem.read = !targetItem.read;
-                        saveLibraryToIDB(library);
+                        saveLibraryItemState(targetItem);
                         renderLibraryList();
                     }
                 });
@@ -5819,7 +5874,7 @@ function setupKnowledgeBase() {
                         // Also auto-mark as read when opened
                         if (!targetItem.read) {
                             targetItem.read = true;
-                            saveLibraryToIDB(freshLibrary);
+                            saveLibraryItemState(targetItem);
                         }
                         if (!targetItem.data) {
                             // Data is missing or corrupt - show resubmission prompt
@@ -8343,25 +8398,47 @@ async function persistInfographicEnhancementsLocally(data) {
     if (!item) return false;
     item.data = data;
     _libraryCache = library;
+    scheduleEnhancementSave();
+    return true;
+}
+
+// Saving the library rewrites every infographic in it, so enrichment found
+// while reading (sources, photos) is gathered and written once, a few
+// seconds after the last change or when the page is hidden.
+let _enhancementSaveTimer = null;
+function scheduleEnhancementSave(delay = 4000) {
+    clearTimeout(_enhancementSaveTimer);
+    _enhancementSaveTimer = setTimeout(flushEnhancementSave, delay);
+}
+
+async function flushEnhancementSave() {
+    if (!_enhancementSaveTimer) return;
+    clearTimeout(_enhancementSaveTimer);
+    _enhancementSaveTimer = null;
+    const library = getLibraryCache();
+    if (!Array.isArray(library) || !library.length) return;
     let db;
     try {
         db = await openLibraryIDB();
         const tx = db.transaction(LIBRARY_IDB_STORE, 'readwrite');
+        const stateBefore = localStorage.getItem(LIBRARY_ITEM_STATE_KEY);
         tx.objectStore(LIBRARY_IDB_STORE).put({ key: 'main', data: library });
         await new Promise((resolve, reject) => {
             tx.oncomplete = resolve;
             tx.onerror = () => reject(tx.error);
             tx.onabort = () => reject(tx.error);
         });
+        if (localStorage.getItem(LIBRARY_ITEM_STATE_KEY) === stateBefore) localStorage.removeItem(LIBRARY_ITEM_STATE_KEY);
         window.dispatchEvent(new CustomEvent('library:changed'));
-        return true;
     } catch (error) {
         console.warn('[Infographic] Could not persist enrichment locally:', error);
-        return false;
     } finally {
         db?.close();
     }
 }
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushEnhancementSave(); });
+window.addEventListener('pagehide', () => { flushEnhancementSave(); });
 
 function renderSectionReferences(section) {
     const normalized = getVerifiedSectionReferences(section);
@@ -15417,11 +15494,13 @@ async function hydrateRenderedInfographicCitations(data, { force = false } = {})
     updateRenderedSectionReferences(data);
     const task = (async () => {
         await ensureSectionCitations(data, data.title);
+        let found = 0;
         data.sections.forEach(section => {
             if (!getVerifiedSectionReferences(section).length) citationLookupFailures.add(section);
+            else if (missing.includes(section)) found += 1;
         });
         updateRenderedSectionReferences(data);
-        await persistInfographicEnhancementsLocally(data);
+        if (found) await persistInfographicEnhancementsLocally(data);
         return data;
     })().finally(() => citationHydrationInFlight.delete(data));
     citationHydrationInFlight.set(data, task);

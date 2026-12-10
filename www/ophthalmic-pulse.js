@@ -377,8 +377,6 @@
         const papers = state.feed?.research || [];
         const gazette = '<p class="pulse-gazette-link"><button type="button" class="pulse-secondary-action" data-open-gazette><span class="material-symbols-rounded">newspaper</span>Read Q1 &amp; Q2 papers as a newspaper</button></p>';
         panel.innerHTML = gazette + (journalClub(papers) || '<p class="pulse-empty">No research papers are available yet.</p>');
-        const headline = document.getElementById('desk-paper');
-        if (headline && papers.length) headline.textContent = papers[0].title;
         const date = document.getElementById('desk-date');
         if (date && state.feed?.generatedAt) {
             date.dateTime = state.feed.generatedAt;

@@ -579,7 +579,7 @@
         $('gz-close').focus();
         if (!state.edition) {
             setStatus('Loading today’s edition…');
-            const daily = await loadDaily();
+            const daily = state.daily || await loadDaily();
             showEdition({ ...daily, empty: 'The first Q1 & Q2 edition arrives with the next nightly update. Meanwhile, search PubMed above.' });
             setStatus(daily.papers.length ? '' : 'No papers yet.');
             if (!daily.papers.length) toggleSearch(true);
@@ -681,7 +681,86 @@
         });
     }
 
+    // ---------- Home-page rotator ----------
+    // The "Recent ophthalmology papers" desk on the home page cycles through
+    // the daily Q1/Q2 edition, one headline at a time. Hover or focus holds
+    // it; reduced motion turns rotation off (the arrows still work).
+
+    const ROTATE_MS = 8000;
+    const desk = { papers: [], index: 0, timer: 0, paused: reduceMotion.matches, hold: false };
+
+    function deskPapers(feedResearch) {
+        if (state.daily?.papers.length) return state.daily.papers;
+        return (feedResearch || []).filter(paper => safeUrl(paper.url)).map(paper => ({ ...paper, quartile: '' }));
+    }
+
+    function renderDesk(manual = false) {
+        const headline = $('desk-paper');
+        if (!headline?.isConnected || !desk.papers.length) return;
+        const paper = desk.papers[desk.index];
+        const swap = () => {
+            const quartile = paper.quartile ? `<span class="gz-q gz-q${paper.quartile === 'Q1' ? '1' : '2'}">${escapeHtml(paper.quartile)}</span>` : '';
+            $('desk-paper-meta').innerHTML = `${quartile}${escapeHtml(paper.journal || '')}${paper.publicationDate ? ` · ${escapeHtml(formatDate(paper.publicationDate))}` : ''}`;
+            headline.innerHTML = `<a href="${escapeHtml(safeUrl(paper.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(paper.title)}</a>`;
+            $('desk-count').textContent = `${desk.index + 1} / ${desk.papers.length}`;
+            $('desk-rotator').classList.remove('desk-fading');
+        };
+        $('desk-rotator').setAttribute('aria-live', manual ? 'polite' : 'off');
+        if (reduceMotion.matches || manual || !headline.firstElementChild) { swap(); return; }
+        $('desk-rotator').classList.add('desk-fading');
+        setTimeout(swap, 260);
+    }
+
+    function updateDeskPause() {
+        const button = $('desk-pause');
+        if (!button) return;
+        button.hidden = reduceMotion.matches;
+        button.setAttribute('aria-label', desk.paused ? 'Resume rotating papers' : 'Pause rotating papers');
+        button.setAttribute('aria-pressed', String(desk.paused));
+        button.firstElementChild.textContent = desk.paused ? 'play_arrow' : 'pause';
+    }
+
+    function stepDesk(direction, manual) {
+        if (!desk.papers.length) return;
+        desk.index = (desk.index + direction + desk.papers.length) % desk.papers.length;
+        renderDesk(manual);
+    }
+
+    function startDesk() {
+        clearInterval(desk.timer);
+        desk.timer = setInterval(() => {
+            if (!$('desk-paper')?.isConnected) { clearInterval(desk.timer); return; }
+            if (desk.paused || desk.hold || document.hidden || reduceMotion.matches) return;
+            stepDesk(1, false);
+        }, ROTATE_MS);
+    }
+
+    async function initDesk() {
+        const rotator = $('desk-rotator');
+        if (!rotator) return;
+        let feed = null;
+        try { feed = await OphthalmicPublications.load(FEED_URL); } catch { /* keep the static text */ }
+        if (!state.daily) await loadDaily();
+        desk.papers = deskPapers(feed?.research);
+        if (!desk.papers.length) return;
+        $('desk-rotator-controls').hidden = desk.papers.length < 2;
+        renderDesk(true);
+        rotator.setAttribute('aria-live', 'off');
+        updateDeskPause();
+        const edition = rotator.closest('.desk-edition') || rotator;
+        edition.addEventListener('mouseenter', () => { desk.hold = true; });
+        edition.addEventListener('mouseleave', () => { desk.hold = false; });
+        edition.addEventListener('focusin', () => { desk.hold = true; });
+        edition.addEventListener('focusout', event => { if (!edition.contains(event.relatedTarget)) desk.hold = false; });
+        $('desk-prev').addEventListener('click', () => stepDesk(-1, true));
+        $('desk-next').addEventListener('click', () => stepDesk(1, true));
+        $('desk-pause').addEventListener('click', () => { desk.paused = !desk.paused; updateDeskPause(); });
+        reduceMotion.addEventListener?.('change', updateDeskPause);
+        startDesk();
+    }
+
     window.OphthalmicGazette = { open, close };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire, { once: true });
-    else wire();
+    const start = () => { wire(); initDesk(); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+    else start();
 })();

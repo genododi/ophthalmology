@@ -128,7 +128,27 @@ async function checkGazette(browser, width) {
                     222:{title:'Unlisted journal fixture', authors:[], issn:'0000-0000', essn:'', sortpubdate:'2026/12/01 00:00', pubtype:[], articleids:[]}}}});
                 return route.fulfill({contentType:'text/xml', body:'<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>111</PMID><Article><Abstract><AbstractText Label="PURPOSE">Fixture abstract.</AbstractText></Abstract></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>'});
             });
+            await page.clock.install();
             await page.goto('http://localhost:4173/ophthalmology/index.html');
+            // The home-page desk rotates through the Q1/Q2 headlines.
+            const deskHeadline = page.locator('#desk-paper a');
+            await deskHeadline.waitFor();
+            const firstHeadline = await deskHeadline.innerText();
+            assert.equal(firstHeadline, feed.gazette.papers[0].title);
+            assert.match(await deskHeadline.getAttribute('href'), /^https:\/\//);
+            assert.match(await page.locator('#desk-paper-meta').innerText(), /^Q[12]/);
+            await page.clock.runFor(9000);
+            if (reducedMotion === 'reduce') {
+                assert.equal(await page.locator('#desk-pause').isVisible(), false);
+                assert.equal(await deskHeadline.innerText(), firstHeadline, 'no rotation under reduced motion');
+            } else {
+                await page.waitForFunction(title => document.querySelector('#desk-paper a')?.textContent !== title, firstHeadline);
+                await page.locator('#desk-pause').click();
+                assert.equal(await page.locator('#desk-pause').getAttribute('aria-pressed'), 'true');
+            }
+            const before = await page.locator('#desk-count').innerText();
+            await page.locator('#desk-next').click();
+            assert.notEqual(await page.locator('#desk-count').innerText(), before);
             await page.locator('#desk-gazette').click();
             const story = page.locator('.gz-story');
             await story.first().waitFor();

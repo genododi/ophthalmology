@@ -9,6 +9,11 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(scriptDir, '..');
 const sourcePath = path.join(rootDir, 'feeds', 'pulse-sources.json');
 const outputPath = path.join(rootDir, 'feeds', 'ophthalmic-pulse.json');
+const journalsPath = path.join(rootDir, 'feeds', 'q1q2-journals.json');
+const GAZETTE_DAYS = 30;
+const GAZETTE_LIMIT = 36;
+const GAZETTE_PER_JOURNAL = 4;
+const ABSTRACT_LIMIT = 420;
 const USER_AGENT = 'Ophthalmic-Infographic-Creator/2.1 (+https://genododi.github.io/ophthalmology/)';
 
 function isoDate(date) {
@@ -30,6 +35,18 @@ function safeUrl(value, fallback = '') {
     } catch {
         return fallback;
     }
+}
+
+async function fetchJsonWithRetry(url, attempts = 3) {
+    let lastError;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        try { return await fetchJson(url); }
+        catch (error) {
+            lastError = error;
+            await new Promise(resolve => setTimeout(resolve, attempt * 2500));
+        }
+    }
+    throw lastError;
 }
 
 async function fetchJson(url, options = {}) {
@@ -103,6 +120,113 @@ async function fetchOphthalmicResearch() {
         })
         .sort((a, b) => b.citedByCount - a.citedByCount || String(b.publicationDate).localeCompare(String(a.publicationDate)))
         .slice(0, 12);
+}
+
+// Structured abstracts arrive as "<h4>Purpose</h4>Text…". Keep the labels as
+// plain words and cut at a word boundary so each story stays short.
+function abstractSummary(value, limit = ABSTRACT_LIMIT) {
+    const text = stripMarkup(String(value || '').replace(/<h4>\s*([^<]{1,40}?)\s*<\/h4>/gi, ' $1: '))
+        .replace(/\s+:/g, ':');
+    if (text.length <= limit) return text;
+    const cut = text.slice(0, limit);
+    return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), limit - 40)).replace(/[\s,;:.-]+$/, '')}…`;
+}
+
+function normalizeIssn(value) {
+    return String(value || '').toUpperCase().replace(/[^0-9X]/g, '').replace(/^(\d{4})(\d{3}[\dX])$/, '$1-$2');
+}
+
+export function journalIndex(journals) {
+    const index = new Map();
+    for (const journal of journals) {
+        for (const issn of [journal.issn, journal.eissn]) {
+            if (issn) index.set(normalizeIssn(issn), journal);
+        }
+    }
+    return index;
+}
+
+const SKIPPED_TYPES = /erratum|correction|retract|comment|editorial|letter|news|interview|biography|obituary|introductory/i;
+
+export function gazetteStory(article, index) {
+    const info = article.journalInfo?.journal || {};
+    const journal = index.get(normalizeIssn(info.issn)) || index.get(normalizeIssn(info.essn));
+    if (!journal) return null;
+    const types = [].concat(article.pubTypeList?.pubType || []).join(' ');
+    if (SKIPPED_TYPES.test(types)) return null;
+    const base = normalizeEuropePmcArticle({ ...article, pubType: types });
+    if (!base.title || !base.url) return null;
+    const authors = base.authors.split(/,\s*/).filter(Boolean);
+    return {
+        id: base.pmid || base.doi || base.id,
+        title: base.title.replace(/\.$/, ''),
+        authors: authors.length > 3 ? `${authors.slice(0, 3).join(', ')} et al.` : authors.join(', '),
+        journal: journal.name,
+        quartile: journal.quartile,
+        publicationDate: base.publicationDate,
+        evidenceType: base.evidenceType === 'Newly indexed study' ? 'Journal article' : base.evidenceType,
+        summary: abstractSummary(article.abstractText),
+        doi: base.doi,
+        pmid: base.pmid,
+        url: base.doi ? `https://doi.org/${base.doi}` : base.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${base.pmid}/` : base.url,
+        pubmedUrl: base.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${base.pmid}/` : ''
+    };
+}
+
+// Newest first, but no single journal may fill the paper: at most a few
+// stories per title, so Q2 journals reach the front pages too.
+export function arrangeGazette(stories, limit = GAZETTE_LIMIT, perJournal = GAZETTE_PER_JOURNAL) {
+    const seen = new Set();
+    const counts = new Map();
+    const picked = [];
+    const sorted = [...stories].sort((a, b) => String(b.publicationDate).localeCompare(String(a.publicationDate)));
+    for (const story of sorted) {
+        const key = (story.doi || story.title).toLowerCase();
+        if (seen.has(key) || (counts.get(story.journal) || 0) >= perJournal) continue;
+        seen.add(key);
+        counts.set(story.journal, (counts.get(story.journal) || 0) + 1);
+        picked.push(story);
+        if (picked.length >= limit) break;
+    }
+    // Alternate journals like a front page would, keeping rough date order.
+    const arranged = [];
+    while (picked.length) {
+        const previous = arranged[arranged.length - 1]?.journal;
+        const next = picked.findIndex(story => story.journal !== previous);
+        arranged.push(picked.splice(next === -1 ? 0 : next, 1)[0]);
+    }
+    // Lead with a recent Q1 trial or systematic review when there is one.
+    const lead = arranged.findIndex(story => story.quartile === 'Q1' && /trial|systematic/i.test(story.evidenceType || ''));
+    if (lead > 0) arranged.unshift(arranged.splice(lead, 1)[0]);
+    return arranged;
+}
+
+async function fetchGazette(curated) {
+    const journals = curated.journals || [];
+    const index = journalIndex(journals);
+    const today = new Date();
+    const from = new Date(today.getTime() - GAZETTE_DAYS * 86400000);
+    const issnClause = journals.map(journal => `ISSN:"${journal.issn}"`).join(' OR ');
+    const query = `(${issnClause}) AND FIRST_PDATE:[${isoDate(from)} TO ${isoDate(today)}] AND HAS_ABSTRACT:y`;
+    const stories = [];
+    let cursor = '*';
+    for (let page = 0; page < 3; page++) {
+        const params = new URLSearchParams({ query, format: 'json', pageSize: '100', resultType: 'core', sort: 'P_PDATE_D desc', cursorMark: cursor });
+        const payload = await fetchJsonWithRetry(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?${params.toString()}`);
+        for (const article of payload?.resultList?.result || []) {
+            const story = gazetteStory(article, index);
+            if (story) stories.push(story);
+        }
+        if (!payload?.nextCursorMark || payload.nextCursorMark === cursor) break;
+        cursor = payload.nextCursorMark;
+    }
+    return arrangeGazette(stories);
+}
+
+function gazetteJournals(curated) {
+    return (curated.journals || []).map(journal => ({
+        name: journal.name, quartile: journal.quartile, issns: [journal.issn, journal.eissn].filter(Boolean)
+    }));
 }
 
 function linkedinPostUrl(postUrn) {
@@ -188,6 +312,14 @@ async function main() {
         research = Array.isArray(previous?.research) ? previous.research : [];
     }
 
+    const curated = JSON.parse(await fs.readFile(journalsPath, 'utf8'));
+    let gazettePapers = [];
+    try { gazettePapers = await fetchGazette(curated); }
+    catch (error) {
+        console.warn(`Q1/Q2 gazette refresh failed: ${error.message}`);
+        gazettePapers = Array.isArray(previous?.gazette?.papers) ? previous.gazette.papers : [];
+    }
+
     let linkedInPosts = null;
     try { linkedInPosts = await fetchLinkedInPosts(); }
     catch (error) { console.warn(`LinkedIn refresh failed: ${error.message}`); }
@@ -203,6 +335,12 @@ async function main() {
             posts: linkedInPosts?.length ? linkedInPosts : (sources.community?.fallbackPosts || [])
         },
         research,
+        gazette: {
+            days: GAZETTE_DAYS,
+            ranking: { source: curated.source, year: curated.year, category: curated.category },
+            journals: gazetteJournals(curated),
+            papers: gazettePapers
+        },
         sources: ['Official congress organizer pages', 'Europe PMC', linkedInPosts?.length ? 'LinkedIn official API' : 'LinkedIn live topic links']
     };
 
@@ -210,10 +348,12 @@ async function main() {
     const tempPath = `${outputPath}.tmp`;
     await fs.writeFile(tempPath, `${JSON.stringify(feed, null, 2)}\n`, 'utf8');
     await fs.rename(tempPath, outputPath);
-    console.log(`Pulse feed updated: ${events.length} events, ${research.length} research records, ${feed.community.mode}.`);
+    console.log(`Pulse feed updated: ${events.length} events, ${research.length} research records, ${gazettePapers.length} Q1/Q2 gazette papers, ${feed.community.mode}.`);
 }
 
-main().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    main().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    });
+}

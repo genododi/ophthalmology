@@ -77,7 +77,8 @@ const OphthalmicModels = (() => {
         if (!published) published = globalThis.OphthalmicPortable?.defaults || json('model-defaults.json').catch(() => ({}));
         const release = (await published)[provider];
         let available = [];
-        try { available = await discover(provider, key); } catch { /* use installed release */ }
+        // Without a Gemini key (free relay) there is nothing to ask Google; use the installed list.
+        try { if (key || provider !== 'gemini') available = await discover(provider, key); } catch { /* use installed release */ }
         let working;
         try { working = localStorage.getItem('ophthalmic-working-' + provider); } catch { /* optional storage */ }
         const models = [...new Set([...available, working, release, ...fallback[provider]].filter(id => id && names[provider].test(id)))];

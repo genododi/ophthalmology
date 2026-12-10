@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ophthalmic-gemini-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-09",
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "DAILY_QUOTA", "class_name": "DailyQuota" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DailyQuota"] }],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://genododi.github.io,http://localhost:4173",
+    "DAILY_LIMIT_PER_VISITOR": "10",
+    "DAILY_LIMIT_TOTAL": "200",
+    "BURST_LIMIT_PER_MINUTE": "3",
+    "MAX_OUTPUT_TOKENS": "65535",
+    "MAX_BODY_BYTES": "300000"
+  }
+  // The Google key is a secret, never a var:
+  //   npx wrangler secret put GEMINI_API_KEY
+}

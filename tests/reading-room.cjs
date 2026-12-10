@@ -102,11 +102,107 @@ async function checkGenerationAndPhotos(browser) {
     } finally { await context.close(); }
 }
 
+// The Q1/Q2 gazette: newspaper pages from the nightly feed, auto-scroll that
+// yields to the reader, a small DOM window, and the ported PubMed search.
+async function checkGazette(browser, width) {
+    const feed = require('../feeds/ophthalmic-pulse.json');
+    assert.ok(feed.gazette?.papers?.length >= 8, 'the committed feed carries a gazette edition');
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+        const context = await browser.newContext({viewport:{width,height:900}, reducedMotion, hasTouch:width < 500, serviceWorkers:'block'});
+        try {
+            const page = await context.newPage();
+            const errors = [];
+            page.on('pageerror', error => errors.push(error.message));
+            const pubmed = [];
+            await page.route('https://eutils.ncbi.nlm.nih.gov/**', route => {
+                const url = new URL(route.request().url());
+                pubmed.push(url.pathname.split('/').pop());
+                assert.ok(!url.searchParams.has('api_key'), 'no API key leaves the browser');
+                if (url.pathname.endsWith('esearch.fcgi')) {
+                    assert.match(url.searchParams.get('term'), /"0161-6420"\[is\]/);
+                    assert.match(url.searchParams.get('term'), /keratoconus/);
+                    return route.fulfill({json:{esearchresult:{idlist:['111','222']}}});
+                }
+                if (url.pathname.endsWith('esummary.fcgi')) return route.fulfill({json:{result:{uids:['111','222'],
+                    111:{title:'Crosslinking fixture trial.', authors:[{name:'Fixture A'}], issn:'0277-3740', essn:'', sortpubdate:'2026/12/01 00:00', pubtype:['Randomized Controlled Trial'], articleids:[{idtype:'doi', value:'10.1000/fixture'}]},
+                    222:{title:'Unlisted journal fixture', authors:[], issn:'0000-0000', essn:'', sortpubdate:'2026/12/01 00:00', pubtype:[], articleids:[]}}}});
+                return route.fulfill({contentType:'text/xml', body:'<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>111</PMID><Article><Abstract><AbstractText Label="PURPOSE">Fixture abstract.</AbstractText></Abstract></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>'});
+            });
+            await page.clock.install();
+            await page.goto('http://localhost:4173/ophthalmology/index.html');
+            // The home-page desk rotates through the Q1/Q2 headlines.
+            const deskHeadline = page.locator('#desk-paper a');
+            await deskHeadline.waitFor();
+            const firstHeadline = await deskHeadline.innerText();
+            assert.equal(firstHeadline, feed.gazette.papers[0].title);
+            assert.match(await deskHeadline.getAttribute('href'), /^https:\/\//);
+            assert.match(await page.locator('#desk-paper-meta').innerText(), /^Q[12]/);
+            await page.clock.runFor(9000);
+            if (reducedMotion === 'reduce') {
+                assert.equal(await page.locator('#desk-pause').isVisible(), false);
+                assert.equal(await deskHeadline.innerText(), firstHeadline, 'no rotation under reduced motion');
+            } else {
+                await page.waitForFunction(title => document.querySelector('#desk-paper a')?.textContent !== title, firstHeadline);
+                await page.locator('#desk-pause').click();
+                assert.equal(await page.locator('#desk-pause').getAttribute('aria-pressed'), 'true');
+            }
+            const before = await page.locator('#desk-count').innerText();
+            await page.locator('#desk-next').click();
+            assert.notEqual(await page.locator('#desk-count').innerText(), before);
+            await page.locator('#desk-gazette').click();
+            const story = page.locator('.gz-story');
+            await story.first().waitFor();
+            assert.match(await page.locator('.gz-lead h3 a').getAttribute('href'), /^https:\/\/(doi\.org|pubmed)/);
+            assert.match(await page.locator('.gz-q').first().innerText(), /^Q[12]$/);
+            const play = page.locator('#gz-play');
+            if (reducedMotion === 'reduce') {
+                assert.equal(await play.isVisible(), false);
+                await page.locator('#gz-status').filter({hasText:'reduced motion'}).waitFor();
+                await page.waitForTimeout(600);
+                assert.equal(await page.locator('#gz-scroller').evaluate(el => el.scrollTop), 0);
+            } else {
+                assert.equal(await play.getAttribute('aria-pressed'), 'true');
+                await page.waitForFunction(() => document.getElementById('gz-scroller').scrollTop > 4);
+                if (width < 500) await page.locator('#gz-scroller').tap({position:{x:20, y:300}});
+                else await page.locator('#gz-scroller').dispatchEvent('pointerdown');
+                assert.equal(await play.getAttribute('aria-pressed'), 'false');
+                const stopped = await page.locator('#gz-scroller').evaluate(el => el.scrollTop);
+                await page.waitForTimeout(500);
+                assert.equal(await page.locator('#gz-scroller').evaluate(el => el.scrollTop), stopped);
+            }
+            // Step through the whole edition by hand: the DOM never holds more
+            // than three pages, and the paper wraps back to the front page.
+            for (let i = 0; i < feed.gazette.papers.length + 2; i++) {
+                await page.locator('#gz-next').click();
+                assert.ok(await page.locator('.gz-page').count() <= 3);
+            }
+            await page.locator('#gz-status').filter({hasText:/^Story \d+ of \d+/}).waitFor();
+            await page.locator('#gz-prev').click();
+            assert.ok(await story.count() <= 21);
+            if (reducedMotion === 'reduce') { assert.deepEqual(errors, []); continue; }
+            await page.locator('#gz-search-toggle').click();
+            await page.locator('#gz-keywords').fill('keratoconus');
+            await page.locator('#gz-search button[type="submit"]').click();
+            await page.locator('.gz-story h3', {hasText:'Crosslinking fixture trial'}).waitFor();
+            assert.equal(await story.count(), 1, 'papers outside the Q1/Q2 list are dropped');
+            assert.match(await story.first().innerText(), /Purpose: Fixture abstract/);
+            assert.deepEqual(pubmed, ['esearch.fcgi', 'esummary.fcgi', 'efetch.fcgi']);
+            await page.locator('#gz-today').click();
+            await page.locator('.gz-lead').waitFor();
+            await page.keyboard.press('Escape');
+            assert.equal(await page.locator('#gazette-overlay').isHidden(), true);
+            assert.deepEqual(errors, []);
+            console.log('Q1/Q2 gazette verified at', width, 'px');
+        } finally { await context.close().catch(() => {}); }
+    }
+}
+
 (async () => {
     const browser = await chromium.launch({args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']});
     try {
         await checkQwen(browser);
         await checkGenerationAndPhotos(browser);
+        for (const width of [1280, 390]) await checkGazette(browser, width);
         for (const width of [1280, 390]) {
             const context = await browser.newContext({viewport:{width,height:900}});
             await context.addInitScript(saved => {

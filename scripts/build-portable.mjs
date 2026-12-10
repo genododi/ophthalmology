@@ -14,7 +14,7 @@ const content = {
 };
 await writeFile(path.join(out, 'portable-data.js'), 'window.OphthalmicPortable = ' + JSON.stringify(content) + ';\n');
 
-for (const name of ['style.css','model-catalog.js','model-defaults.json','published-data.js','ophthalmic-pulse.js','ophthalmic-pulse.css',
+for (const name of ['style.css','model-catalog.js','model-defaults.json','published-data.js','ophthalmic-pulse.js','ophthalmic-pulse.css','paper-gazette.js','paper-gazette.css',
     'firebase-storage.js','community-submissions.js','community_data.json','mobile-billing-config.js','mobile-iap.js','mobile-iap.css',
     'moderation.html','favicon.ico','LICENSE']) {
     await copyFile(path.join(root,name),path.join(out,name));

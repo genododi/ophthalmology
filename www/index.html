@@ -37,7 +37,8 @@
     <link rel="stylesheet"
         href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap" />
     <link rel="stylesheet" href="style.css?v=2026121001">
-    <link rel="stylesheet" href="ophthalmic-pulse.css?v=2026120910">
+    <link rel="stylesheet" href="ophthalmic-pulse.css?v=2026121002">
+    <link rel="stylesheet" href="paper-gazette.css?v=2026121002">
     <link rel="stylesheet" href="mobile-iap.css?v=2026061701">
     <!-- Import map for ES modules - works on hosted servers -->
     <script type="importmap">
@@ -328,8 +329,18 @@
                         <button type="button" id="desk-create">Create an infographic</button></div>
                     <article class="desk-edition">
                         <div><h3>Recent ophthalmology papers</h3><time id="desk-date"></time></div>
-                        <p id="desk-paper">Read the latest ophthalmology papers and their original sources.</p>
-                        <button type="button" id="desk-research">Browse papers <span aria-hidden="true">→</span></button>
+                        <div class="desk-rotator" id="desk-rotator" aria-roledescription="carousel" aria-label="Recent papers from Q1 and Q2 journals" aria-live="off">
+                            <p class="desk-paper-meta" id="desk-paper-meta"></p>
+                            <p id="desk-paper">Read the latest ophthalmology papers and their original sources.</p>
+                            <div class="desk-rotator-controls" id="desk-rotator-controls" hidden>
+                                <button type="button" id="desk-prev" aria-label="Previous paper"><span class="material-symbols-rounded" aria-hidden="true">chevron_left</span></button>
+                                <button type="button" id="desk-pause" aria-label="Pause rotating papers"><span class="material-symbols-rounded" aria-hidden="true">pause</span></button>
+                                <button type="button" id="desk-next" aria-label="Next paper"><span class="material-symbols-rounded" aria-hidden="true">chevron_right</span></button>
+                                <span class="desk-count" id="desk-count"></span>
+                            </div>
+                        </div>
+                        <div class="desk-edition-actions"><button type="button" id="desk-gazette">Read the Q1 &amp; Q2 gazette <span aria-hidden="true">→</span></button>
+                        <button type="button" id="desk-research">Browse papers <span aria-hidden="true">→</span></button></div>
                     </article>
                     <p class="desk-academies"><strong>Ophthalmology academies:</strong> free study apps for Mac, including Qalawoon Retina Academy and Refractive Dx, with a B-scan Academy on the way. <a href="academies.html">Download the apps <span aria-hidden="true">→</span></a></p>
                     <p class="desk-emr">Run an eye clinic? <a href="https://genododi.github.io/drmahmoud/emr/#request" target="_blank" rel="noopener">OphthaEMR</a> keeps patient records, prescriptions and printouts in one place. <a href="https://genododi.github.io/drmahmoud/emr/#request" target="_blank" rel="noopener">Request access <span aria-hidden="true">→</span></a></p>
@@ -1212,7 +1223,8 @@
     <script src="mobile-iap.js?v=2026061701"></script>
     <script src="published-data.js"></script>
     <script src="model-catalog.js"></script>
-    <script src="ophthalmic-pulse.js?v=2026120910"></script>
+    <script src="ophthalmic-pulse.js?v=2026121002"></script>
+    <script src="paper-gazette.js?v=2026121002"></script>
     <script>
         // On small screens the editor is a drawer over the reading room.
         if (matchMedia('(max-width: 768px)').matches) {

@@ -2244,6 +2244,31 @@ async function uploadItemsToServerLibrary(items) {
     return { success: true, count: items.length, nativeLocalOnly: result.nativeLocalOnly };
 }
 
+const LIBRARY_INDEX_VERSION_KEY = 'opth_library_index_version_v1';
+
+// A cheap HEAD request: GitHub Pages changes the ETag whenever the file changes.
+async function getLibraryIndexVersion() {
+    try {
+        const response = await fetch('library-index.json', { method: 'HEAD', cache: 'no-store' });
+        if (!response.ok) return '';
+        const etag = response.headers.get('etag');
+        if (etag) return etag;
+        const modified = response.headers.get('last-modified');
+        const length = response.headers.get('content-length');
+        return modified && length ? `${modified}|${length}` : '';
+    } catch {
+        return '';
+    }
+}
+
+function readSyncedLibraryIndexVersion() {
+    try { return localStorage.getItem(LIBRARY_INDEX_VERSION_KEY) || ''; } catch { return ''; }
+}
+
+function rememberSyncedLibraryIndexVersion(version) {
+    try { localStorage.setItem(LIBRARY_INDEX_VERSION_KEY, version); } catch { /* ignore */ }
+}
+
 // Fetch library from static JSON file (for GitHub Pages)
 async function fetchLibraryFromStatic() {
     if (window.OphthalmicPortable) return structuredClone(window.OphthalmicPortable.library);
@@ -2251,7 +2276,12 @@ async function fetchLibraryFromStatic() {
         // Try fetching the pre-generated library index
         const response = await fetch('library-index.json');
         if (response.ok) {
-            return await response.json();
+            const items = await response.json();
+            // Repair records before they are merged and saved, so the
+            // start-up repair pass has nothing to fix and does not re-save
+            // the whole library on the next visit.
+            if (Array.isArray(items)) healSavedInfographicLibrary(items);
+            return items;
         }
 
         // Fallback: try fetching individual files from Library folder listing
@@ -3747,11 +3777,22 @@ function setupKnowledgeBase() {
         try {
             let serverItems = [];
             let communityApproved = [];
+            let pendingIndexVersion = '';
 
             // GitHub Pages: Use static JSON file instead of API
             if (isGitHubPages()) {
-                console.log("Running on GitHub Pages. Fetching from static library index...");
-                serverItems = await fetchLibraryFromStatic();
+                // The index is ~14 MB. Downloading, parsing and merging it on
+                // every visit is a heavy memory spike on phones, so a
+                // returning reader only fetches it after it has changed.
+                pendingIndexVersion = await getLibraryIndexVersion();
+                if (silent && pendingIndexVersion && getLibraryCache().length > 0
+                    && pendingIndexVersion === readSyncedLibraryIndexVersion()) {
+                    console.log('[Sync] Library index unchanged since last sync; skipping download.');
+                    pendingIndexVersion = '';
+                } else {
+                    console.log("Running on GitHub Pages. Fetching from static library index...");
+                    serverItems = await fetchLibraryFromStatic();
+                }
                 if (serverItems.length === 0 && !silent) {
                     console.log("No items found in static library index.");
                 }
@@ -4169,6 +4210,7 @@ function setupKnowledgeBase() {
                     }
                 }
             }
+            if (pendingIndexVersion && serverItems.length > 0) rememberSyncedLibraryIndexVersion(pendingIndexVersion);
         } catch (err) {
             if (!silent) {
                 console.error('Import error:', err);
